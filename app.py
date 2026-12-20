@@ -752,8 +752,16 @@ def stream(cid: str, u=Depends(need("view"))):
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=f")
 
 
+def my_cam_ids(u):
+    """Camera ids a guard covers (by camera name in their guard profile)."""
+    g = my_guard(u)
+    names = set((g or {}).get("cams") or [])
+    return {c.id for c in cams.values() if c.name in names}
+
+
 @app.get("/still/{cid}")
-def still(cid: str, u=Depends(need("view"))):
+def still(cid: str, u=Depends(need_any("view", "respond"))):
+    if not has(u, "view") and cid not in my_cam_ids(u): return Response(status_code=403)
     """The latest analysed picture. The browser refreshes it a few times a second: unlike an MJPEG stream it holds no
     connection open, so a wall of 16 cameras does not hit the browser's limit of 6 connections per server."""
     c = cams.get(cid)
@@ -847,7 +855,8 @@ def unmasked(u, iid): return UNMASK.get((u["id"], iid), 0) > time.time()
 
 @app.get("/snap/{iid}")
 def snap(iid: int, u=Depends(need_any("view", "respond"))):
-    if not has(u, "view") and not assigned_to(u, verifier.incidents.get(iid)): return JSONResponse({}, 403)
+    i = verifier.incidents.get(iid)
+    if not has(u, "view") and not assigned_to(u, i) and not (i and i.get("reported_by") == u["username"]): return JSONResponse({}, 403)
     p = f"{SNAP}/incident_{iid}.jpg"; b = f"{SNAP}/incident_{iid}_b.jpg"
     if not unmasked(u, iid) and os.path.exists(b): p = b
     return FileResponse(p) if os.path.exists(p) else JSONResponse({}, 404)
@@ -1086,9 +1095,76 @@ def my_tasks(u=Depends(need_any("respond", "view"))):
     """The guard phone app: incidents sent to me that are still open, and my last few."""
     mine = [i for i in verifier.incidents.values() if assigned_to(u, i)]
     mine.sort(key=lambda i: -i["t"]); s = settings(); g = my_guard(u)
-    return {"me": who(u), "guard": g, "site": s["site"], "duty_phone": s.get("duty_phone", ""),
-            "active": [inc_public(i) for i in mine if resp.active(i)], "recent": [inc_public(i) for i in mine if not resp.active(i)][:6],
-            "real_actions": resp.REAL_ACTIONS, "false_reasons": resp.FALSE_REASONS, "t": time.time()}
+    month = [i for i in mine if i["t"] >= time.time() - 30 * 86400]
+    def secs(i, a, b): t = (i.get("response") or {}).get("t") or {}; return t[b] - t[a] if a in t and b in t else None
+    scene = [x for x in (secs(i, "dispatched", "on_scene") for i in month) if x is not None]
+    missed = sum(1 for i in month for lg in (i.get("response") or {}).get("log", []) if g and lg.get("text", "").startswith("No answer from " + g.get("name", "")))
+    week = []
+    for d in range(6, -1, -1):
+        lo = time.time() - (d + 1) * 86400; hi = lo + 86400
+        xs = [x for i in month if lo <= i["t"] < hi for x in [secs(i, "dispatched", "on_scene")] if x is not None]
+        week.append({"day": time.strftime("%a", time.localtime(hi - 1))[0], "scene": round(sum(xs) / len(xs)) if xs else 0})
+    mycams = [{"id": c.id, "name": c.name, "state": c.status.get("state"), "text": c.status.get("text")} for c in cams.values() if g and c.name in (g.get("cams") or [])]
+    allcams = [{"id": c.id, "name": c.name, "state": c.status.get("state"), "text": c.status.get("text"), "mine": c.name in ((g or {}).get("cams") or [])} for c in cams.values()]
+    today = time.strftime("%Y-%m-%d")
+    rounds = [{"text": "Check " + c, "done": i in ((g or {}).get("rounds") or {}).get(today, [])} for i, c in enumerate((g or {}).get("cams") or [])]
+    backup = next((x["name"] for x in sorted(guards(), key=lambda x: str(x.get("step") or "9")) if g and x.get("id") != g.get("id") and x.get("status", "On shift") == "On shift"), "")
+    return {"me": who(u), "username": u["username"], "role": u["role"], "guard": g, "site": s["site"], "duty_phone": s.get("duty_phone", ""),
+            "active": [inc_public(i) for i in mine if resp.active(i)], "recent": [inc_public(i) for i in mine if not resp.active(i)][:20],
+            "reports": [inc_public(i) for i in sorted(verifier.incidents.values(), key=lambda i: -i["t"]) if i.get("reported_by") == u["username"]][:10],
+            "stats": {"answered": sum(1 for i in month if "acknowledged" in ((i.get("response") or {}).get("t") or {})), "sent": len(month),
+                      "avg_scene": round(sum(scene) / len(scene)) if scene else None, "missed": missed, "week": week},
+            "cams": mycams, "all_cams": allcams, "rounds": rounds, "backup": backup,
+            "report_kinds": REPORT_KINDS, "real_actions": resp.REAL_ACTIONS, "false_reasons": resp.FALSE_REASONS, "t": time.time()}
+
+
+REPORT_KINDS = ["Suspicious person", "Gate or door open", "Fight or argument", "Fire or smoke", "Medical help", "Something else"]
+
+
+def _my_guard_or_404(u):
+    gs = guards(); g = my_guard(u)
+    g = next((x for x in gs if g and x["id"] == g["id"]), None)
+    if not g: raise HTTPException(400, "This account is not linked to a guard profile yet")
+    return gs, g
+
+
+@app.post("/api/my/status")
+def my_status(status: str = Form(...), u=Depends(need_any("respond", "view"))):
+    """The guard's own duty switch: On shift, On break or Off shift. Guards on break are sent last; off shift, never."""
+    if status not in ("On shift", "On break", "Off shift"): return JSONResponse({"error": "Unknown status"}, 400)
+    gs, g = _my_guard_or_404(u); g["status"] = status; jsave(GUARDS_PATH, gs)
+    event(g.get("zone") or "Guards", f"{g['name']}: {status.lower()}", "info"); return {"ok": True, "status": status}
+
+
+@app.post("/api/my/round")
+def my_round(idx: int = Form(...), done: str = Form("1"), u=Depends(need_any("respond", "view"))):
+    """Tick a patrol round (one per covered camera) for today."""
+    gs, g = _my_guard_or_404(u); today = time.strftime("%Y-%m-%d")
+    r = g.setdefault("rounds", {}); r = {today: r.get(today, [])}; g["rounds"] = r
+    if done == "1" and idx not in r[today]: r[today].append(idx)
+    if done != "1" and idx in r[today]: r[today].remove(idx)
+    jsave(GUARDS_PATH, gs); return {"ok": True}
+
+
+@app.post("/api/my/report")
+async def my_report(kind: str = Form(...), note: str = Form(""), where: str = Form(""), photo: UploadFile = File(None), u=Depends(need_any("respond", "view"))):
+    """A guard reports something they saw. It reaches the control room as an alert to confirm, with the photo."""
+    if kind not in REPORT_KINDS: return JSONResponse({"error": "Pick what it is"}, 400)
+    name = who(u); g = my_guard(u); place = where.strip()[:80] or (g or {}).get("zone") or "Guard position"
+    level = "likely" if kind in ("Fight or argument", "Fire or smoke", "Medical help") else "possible"
+    inc = verifier.new("suspicious", f"Guard report: {kind} at {place}", level, "staff app", f"{name} reported: {note.strip()[:300] or kind}.")
+    inc["cam_name"] = place; inc["reported_by"] = u["username"]; inc["timeline"] = [{"t": time.time(), "what": f"Reported from the phone by {name}"}]
+    if photo is not None and photo.filename:
+        data = await photo.read()
+        if len(data) > 8_000_000: return JSONResponse({"error": "Photo is too large (8 MB at most)"}, 400)
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if img is not None:
+            os.makedirs(SNAP, exist_ok=True); p = f"{SNAP}/incident_{inc['id']}.jpg"
+            h, w = img.shape[:2]; k = min(1.0, 1280 / max(h, w)); img = cv2.resize(img, (int(w * k), int(h * k))) if k < 1 else img
+            cv2.imwrite(p, img, [cv2.IMWRITE_JPEG_QUALITY, 85]); inc["snap"] = p
+    vault.add("incident", {"id": inc["id"], "kind": "guard_report", "title": inc["title"], "by": u["username"]}); save_incidents()
+    event(place, inc["title"], "alert", "report")
+    return {"ok": True, "id": inc["id"]}
 
 
 @app.get("/api/responses")

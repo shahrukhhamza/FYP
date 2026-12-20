@@ -3,42 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0B1016">
+<meta name="theme-color" content="#0A0E13">
 <title>CamGuard Guard</title>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/app.css">
 <style>
-  body{background:var(--bg)} .m{max-width:520px;margin:0 auto;padding:16px 14px 28px;display:flex;flex-direction:column;gap:14px;min-height:100vh}
-  .hd{display:flex;align-items:center;gap:10px} .hd b{font-size:16px}
-  .task{border-radius:20px;overflow:hidden;background:var(--surface);border:2px solid var(--bad);box-shadow:0 10px 30px rgba(0,0,0,.25)}
-  .task.done{border-color:var(--line2)}
-  .band{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--bad);color:#fff}
-  .band.amber{background:var(--warn)} .band.calm{background:var(--accent)}
-  .band .k{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
-  .band .tmr{margin-left:auto;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
-  .task img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
-  .body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
-  .body h2{font-size:20px;font-weight:800;line-height:1.25;margin:0}
-  .where{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--ink2)}
-  .where svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2}
-  .brief{padding:12px 14px;border-radius:12px;background:var(--warn-soft);color:var(--ink);font-size:14px;line-height:1.45}
-  .go{height:68px;border-radius:16px;font-size:19px;font-weight:800;width:100%;border:0;color:#fff;background:var(--accent);display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer}
-  .go.red{background:var(--bad)} .go.green{background:var(--ok)} .go.ghost{background:transparent;border:2px solid var(--line2);color:var(--ink)}
-  .go svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.4}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px} .two .go{height:76px;font-size:16px;flex-direction:column;gap:2px}
-  .two .go small{font-size:11.5px;font-weight:600;opacity:.9}
-  .duress{position:relative;height:72px;border-radius:18px;border:2px solid var(--line2);background:var(--surface);color:var(--ink);font-weight:800;font-size:15px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;width:100%}
-  .duress i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--bad-soft)} .duress span{position:relative}
-  .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;z-index:50}
-  .sheet form{width:100%;max-width:520px;margin:0 auto;background:var(--surface);border-radius:20px 20px 0 0;padding:18px 16px 22px;display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow:auto}
+  body{background:var(--bg);margin:0}
+  .g{min-height:100vh;display:flex;flex-direction:column}
+  .gtop{display:flex;align-items:center;gap:12px;padding:14px 18px 10px;position:sticky;top:0;z-index:5;background:linear-gradient(var(--bg) 70%,transparent)}
+  .gav{position:relative;width:42px;height:42px;flex:none;border-radius:50%;background:#16884A;color:#fff;display:grid;place-items:center;font-weight:800;font-size:15px}
+  .gav i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2.5px var(--bg)}
+  .gav i.brk{background:var(--warn)} .gav i.off{background:#7E8A97}
+  .gtop b{font-size:17px;letter-spacing:-.01em;display:block} .gtop small{font-size:12.5px;color:var(--ink2)}
+  .gpill{padding:5px 11px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap;border:0;cursor:pointer;font-family:inherit}
+  .gpill.on{background:var(--ok-soft);color:var(--ok)} .gpill.brk{background:var(--warn-soft);color:var(--warn)} .gpill.off{background:var(--surface2);color:var(--ink2)}
+  .gmain{flex:1;padding:4px 16px 120px;display:flex;flex-direction:column;gap:12px;width:100%;max-width:560px;margin:0 auto;box-sizing:border-box}
+  .gtabs{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;align-items:flex-start;padding:9px 6px calc(12px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--surface) 96%,transparent);border-top:1px solid var(--line);backdrop-filter:blur(10px)}
+  .gtab{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--ink2);font-size:11px;font-weight:600;text-decoration:none;background:none;border:0;cursor:pointer;font-family:inherit;padding:0}
+  .gtab svg{width:23px;height:23px} .gtab .ic{position:relative;display:grid}
+  .gtab.on{color:var(--accent);font-weight:800}
+  .gtab .dot{position:absolute;top:-3px;right:-7px;width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 2px var(--surface)}
+  .gtab.plus{margin-top:-20px} .gtab.plus .ic{width:52px;height:52px;border-radius:18px;place-items:center;background:linear-gradient(180deg,#FFB547,#F09A1A);color:#1A1205;box-shadow:0 10px 24px -8px rgba(245,166,49,.7),0 0 0 5px var(--bg)}
+  .gtab.plus .ic svg{width:24px;height:24px;stroke-width:2.4}
+  svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .gcard{background:var(--surface);border-radius:18px;box-shadow:inset 0 0 0 1px var(--line)}
+  .gpad{padding:14px 16px}
+  .glbl{font-size:11.5px;font-weight:700;letter-spacing:.1em;color:var(--ink3,#5E6B78);text-transform:uppercase;margin:6px 2px 0}
+  /* alert card */
+  .galert{border-radius:22px;overflow:hidden;background:var(--surface);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--bad) 60%,transparent),0 24px 48px -24px rgba(229,72,77,.6)}
+  .galert.calm{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--warn) 55%,transparent)}
+  .gband{display:flex;align-items:center;gap:10px;padding:11px 16px;background:linear-gradient(90deg,#E5484D,#C93A3F);color:#fff}
+  .galert.calm .gband{background:linear-gradient(90deg,#D98A12,#B8710A)}
+  .gband b{font-size:12.5px;letter-spacing:.08em;text-transform:uppercase} .gband .t{margin-left:auto;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+  .gband .pulse{width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(255,255,255,.3);animation:blink 1.3s infinite}
+  .gpic{position:relative;background:#000} .gpic img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+  .gpic .tag{position:absolute;left:10px;top:10px;display:flex;gap:6px;align-items:center;background:rgba(0,0,0,.62);color:#fff;padding:5px 9px;border-radius:8px;font-size:11.5px;font-weight:700}
+  .gpic .tag i{width:6px;height:6px;border-radius:50%;background:var(--bad)}
+  .gbody{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+  .gbody h1{margin:0;font-size:22px;line-height:1.2;letter-spacing:-.02em}
+  .gwhere{display:flex;align-items:center;gap:6px;font-size:13.5px;color:var(--ink2);font-weight:600} .gwhere svg{width:16px;height:16px;color:var(--accent)}
+  .gbrief{padding:11px 13px;border-radius:12px;background:var(--accent-soft);font-size:13.5px;line-height:1.45} .gbrief b{color:var(--accent)}
+  .gsteps{display:flex;gap:6px} .gsteps div{flex:1;display:flex;flex-direction:column;gap:6px;font-size:11px;color:var(--ink2)}
+  .gsteps span{height:5px;border-radius:3px;background:var(--line2)} .gsteps .d span{background:var(--accent)} .gsteps .c{color:var(--ink);font-weight:800}
+  .gchk{display:flex;flex-direction:column;gap:6px} .gchk label{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--surface2);font-size:14px;cursor:pointer}
+  .gchk label.done span{text-decoration:line-through;color:var(--ink2)} .gchk input{width:20px;height:20px;accent-color:var(--ok)}
+  .gbig{height:62px;width:100%;border:0;border-radius:18px;font:800 18px var(--f);display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;color:#1A1205;background:linear-gradient(180deg,#FFB547,#F09A1A);box-shadow:0 12px 28px -10px rgba(245,166,49,.7);text-decoration:none}
+  .gbig.red{background:linear-gradient(180deg,#F0605A,#D8403A);color:#fff;box-shadow:0 12px 28px -10px rgba(229,72,77,.7)}
+  .gbig.green{background:linear-gradient(180deg,#45CC85,#2FA866);color:#06170D;box-shadow:0 12px 28px -10px rgba(60,194,122,.6)}
+  .gbig.ghost{background:var(--surface2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2);height:52px;font-size:15px}
+  .gbig svg{width:22px;height:22px;stroke-width:2.2}
+  .gtwo{display:grid;grid-template-columns:1fr 1fr;gap:10px} .gtwo .gbig{height:78px;flex-direction:column;gap:3px;font-size:16px} .gtwo small{font-size:11.5px;font-weight:600;opacity:.85}
+  .gthree{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .gsm{height:56px;border:0;border-radius:14px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:700 12.5px var(--f);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;text-decoration:none}
+  .gsm svg{width:18px;height:18px} .gsm.bad{color:var(--bad)}
+  /* all clear */
+  .gclear{padding:22px 20px;border-radius:22px;background:linear-gradient(160deg,color-mix(in srgb,var(--ok) 16%,transparent),color-mix(in srgb,var(--ok) 3%,transparent) 60%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 25%,transparent);display:flex;align-items:center;gap:16px}
+  .gclear.brk{background:linear-gradient(160deg,color-mix(in srgb,var(--warn) 16%,transparent),transparent 60%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 30%,transparent)}
+  .gclear .ic{width:62px;height:62px;flex:none;border-radius:20px;background:color-mix(in srgb,var(--ok) 16%,transparent);display:grid;place-items:center;color:var(--ok)} .gclear .ic svg{width:32px;height:32px}
+  .gclear.brk .ic{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+  .gclear .k{font-size:12px;font-weight:700;letter-spacing:.1em;color:var(--ok)} .gclear.brk .k{color:var(--warn)}
+  .gclear b{display:block;font-size:21px;letter-spacing:-.02em} .gclear p{margin:2px 0 0;font-size:13px;color:var(--ink2)}
+  .gstats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px} .gstat{padding:12px;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+  .gstat small{display:block;font-size:11.5px;color:var(--ink2)} .gstat b{font-size:20px;font-variant-numeric:tabular-nums}
+  .grow{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)} .grow:first-child{border-top:0}
+  .grow .tick{width:26px;height:26px;flex:none;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 1.5px var(--line2);background:none;border:0;cursor:pointer;color:var(--ok)}
+  .grow .tick.d{background:var(--ok-soft);box-shadow:none} .grow .tick svg{width:14px;height:14px;stroke-width:2.8}
+  .grow .tx{flex:1;min-width:0} .grow .tx b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .grow .tx small{font-size:12px;color:var(--ink2)}
+  .grow.dn .tx b{color:var(--ink2)}
+  .gthumb{width:64px;height:46px;flex:none;border-radius:10px;object-fit:cover;background:var(--surface2)}
+  .gsos{position:relative;height:56px;border-radius:15px;border:0;background:var(--bad-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 35%,transparent);color:var(--bad);font:800 14px var(--f);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;width:100%;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+  .gsos i{position:absolute;left:0;top:0;bottom:0;width:0;background:color-mix(in srgb,var(--bad) 30%,transparent)} .gsos span,.gsos svg{position:relative} .gsos svg{width:18px;height:18px}
+  /* cameras */
+  .gchips{display:flex;gap:6px;flex-wrap:wrap} .gchip{padding:6px 12px;border-radius:99px;background:var(--surface2);color:var(--ink2);font:700 12.5px var(--f);border:0;cursor:pointer} .gchip.on{background:var(--accent);color:var(--accent-ink)}
+  .gcams{display:grid;grid-template-columns:1fr 1fr;gap:10px} .gcams .big{grid-column:1/-1}
+  .gcam{position:relative;border-radius:16px;overflow:hidden;background:#000;box-shadow:inset 0 0 0 1px var(--line);aspect-ratio:16/10;cursor:pointer}
+  .gcam img{width:100%;height:100%;object-fit:cover;display:block}
+  .gcam .live{position:absolute;left:9px;top:9px;background:rgba(0,0,0,.6);color:#fff;padding:3px 7px;border-radius:6px;font-size:10.5px;font-weight:800;letter-spacing:.05em}
+  .gcam .nm{position:absolute;inset:auto 0 0 0;padding:22px 12px 9px;background:linear-gradient(transparent,rgba(0,0,0,.8));display:flex;align-items:center;gap:6px;color:#fff;font-weight:700;font-size:13px}
+  .gcam .nm i{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--ok)} .gcam .nm i.w{background:var(--warn)} .gcam .nm i.b{background:var(--bad)}
+  .gcam .na{position:absolute;inset:0;display:grid;place-items:center;color:#8A96A3;font-size:13px;font-weight:600}
+  .gfull{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column} .gfull img{flex:1;min-height:0;width:100%;object-fit:contain}
+  .gfull .bar{display:flex;align-items:center;gap:10px;padding:14px 16px;color:#fff}
+  /* report */
+  .gcats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .gcat{padding:13px 8px;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);text-align:center;font:700 12.5px var(--f);color:var(--ink2);cursor:pointer;border:0}
+  .gcat.on{background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--ink)}
+  .gin{width:100%;box-sizing:border-box;padding:13px 14px;border-radius:14px;border:0;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:500 14.5px var(--f)}
+  .gin:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent)} textarea.gin{min-height:90px;resize:vertical}
+  .gphoto{display:grid;grid-template-columns:auto 1fr;gap:8px} .gphoto label{border-radius:14px;border:1.5px dashed var(--line2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--ink2);font-size:12.5px;font-weight:700;cursor:pointer;min-height:84px}
+  .gphoto label svg{width:22px;height:22px} .gphoto img{width:110px;height:84px;object-fit:cover;border-radius:14px}
+  /* history */
+  .gbars{display:flex;align-items:flex-end;gap:8px;height:72px;margin-top:12px} .gbars div{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
+  .gbars span{width:100%;border-radius:5px;background:var(--line2);min-height:4px} .gbars .td span{background:var(--accent)} .gbars small{font-size:10.5px;color:var(--ink2)}
+  .gtag{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
+  .gtag.real{background:var(--bad-soft);color:var(--bad)} .gtag.norm{background:var(--ok-soft);color:var(--ok)} .gtag.open{background:var(--warn-soft);color:var(--warn)} .gtag.drill{background:rgba(110,150,255,.16);color:#9DB8FF} .gtag.rep{background:var(--surface2);color:var(--ink2)}
+  /* me */
+  .gme{display:flex;flex-direction:column;align-items:center;text-align:center;padding:10px 0 4px} .gme .gav{width:80px;height:80px;font-size:27px;box-shadow:0 0 0 4px var(--bg),0 0 0 6px color-mix(in srgb,var(--ok) 50%,transparent)} .gme b{font-size:21px;margin-top:10px} .gme small{color:var(--ink2);font-size:13px}
+  .gseg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border-radius:14px;background:var(--surface2)} .gseg button{height:42px;border:0;border-radius:11px;background:none;color:var(--ink2);font:700 13.5px var(--f);cursor:pointer}
+  .gseg button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.25),inset 0 0 0 1px var(--line2)} .gseg button.on.s0{color:var(--ok)} .gseg button.on.s1{color:var(--warn)}
+  .gkv .ic{width:34px;height:34px;flex:none;border-radius:10px;background:var(--surface2);display:grid;place-items:center;color:var(--ink2)} .gkv .ic svg{width:18px;height:18px}
+  .gkv .v{font-size:13px;color:var(--ink2);text-align:right;max-width:58%;margin-left:auto} .gkv .tx{flex:none}
+  .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+  .sheet form{width:100%;max-width:520px;background:var(--surface);border-radius:22px 22px 0 0;padding:18px 16px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow:auto}
   .sheet h3{margin:0;font-size:19px;font-weight:800}
-  .flash{animation:fl 1s 3}
-  @keyframes fl{50%{box-shadow:0 0 0 6px var(--bad)}}
-  .other{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;color:inherit}
+  .flash{animation:fl 1s 3} @keyframes fl{50%{box-shadow:0 0 0 6px var(--bad)}}
+  .gside{display:none}
+  .gempty{padding:28px 16px;text-align:center;color:var(--ink2);font-size:14px}
+  /* laptop and tablet: sidebar instead of bottom tabs, two columns */
+  @media (min-width:960px){
+    .g{flex-direction:row}
+    .gtabs{display:none}
+    .gside{display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;width:248px;flex:none;box-sizing:border-box;padding:18px 14px;border-right:1px solid var(--line);background:var(--surface)}
+    .gside .lg{display:flex;align-items:center;gap:10px;padding:4px 8px 16px} .gside .lg b{font-size:16px} .gside .lg small{display:block;font-size:11.5px;color:var(--ink2)}
+    .gside a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;color:var(--ink2);text-decoration:none;font-weight:600;font-size:14px;position:relative}
+    .gside a svg{width:19px;height:19px} .gside a:hover{background:var(--surface2);color:var(--ink)}
+    .gside a.on{background:var(--accent-soft);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)} .gside a.on svg{color:var(--accent)}
+    .gside a .n{margin-left:auto;min-width:20px;height:20px;border-radius:99px;background:var(--bad);color:#fff;font-size:11.5px;font-weight:800;display:grid;place-items:center;padding:0 6px}
+    .gside .sp{flex:1} .gside .duty{padding:12px;border-radius:14px;background:var(--surface2);display:flex;flex-direction:column;gap:8px} .gside .duty small{font-size:12px;color:var(--ink2)}
+    .gside .gseg button{height:34px;font-size:12px}
+    .gcol{flex:1;min-width:0;display:flex;flex-direction:column}
+    .gtop{padding:20px 32px 12px}
+    .gmain{max-width:1180px;padding:4px 32px 40px;margin:0}
+    .gwide{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start} .gwide>div{display:flex;flex-direction:column;gap:12px}
+    .gwide .gcams{grid-template-columns:1fr 1fr} .gwide .gcams .big{grid-column:1/-1;grid-row:auto;aspect-ratio:16/10}
+    .gcams{grid-template-columns:repeat(3,1fr)} .gcams .big{grid-column:span 2;grid-row:span 2;aspect-ratio:auto}
+    .gcats{grid-template-columns:repeat(6,1fr)}
+    .gmain.narrow{max-width:720px;margin:0 auto}
+  }
 </style>
 </head>
 <body>
-<div class="m" id="app"><div class="skeleton" style="height:60px"></div></div>
+<div class="g" id="app"><div class="gmain"><div class="skeleton" style="height:60px"></div></div></div>
 <div id="sheet"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script>
@@ -46,19 +141,50 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fd = (o) => { const f = new FormData(); for (const k in o) f.append(k, o[k]); return f; };
-const SNAP = (window.PV_SRC && window.PV_SRC.snap) || ((id) => '/snap/' + id);
-const FULL = (window.PV_SRC && window.PV_SRC.page) ? 'index.html' : '/';
-const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
-const mmss = (s) => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-const svg = (p) => `<svg viewBox="0 0 24 24">${p}</svg>`;
-const IC = { pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', run: '<circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v5M7 11l3-3 4 1 3 4h3"/>', here: '<path d="M20 6L9 17l-5-5"/>', siren: '<path d="M7 18v-6a5 5 0 0 1 10 0v6"/><path d="M5 21h14M12 3v2M4.2 6.2l1.4 1.4M19.8 6.2l-1.4 1.4"/>', ok: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>', phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>' };
+const PV = window.PV_SRC || {};
+const SNAP = PV.snap || ((id) => '/snap/' + id);
+const STILL = PV.still || ((id) => '/still/' + id + '?t=' + Date.now());
+const FULL = PV.page ? 'index.html' : '/';
+try { if (localStorage.cg_theme) document.documentElement.dataset.theme = localStorage.cg_theme; } catch (e) { /* private */ }
+const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+const when = (t) => { const d = new Date(t * 1000), n = new Date(), hm = d.toTimeString().slice(0, 5); if (d.toDateString() === n.toDateString()) return 'Today ' + hm; const y = new Date(n - 864e5); if (d.toDateString() === y.toDateString()) return 'Yesterday ' + hm; return d.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + hm; };
+const mmss = (s) => { if (s == null) return '–'; s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const P = {
+  now: '<path d="M12 3 4 6.5v5.2c0 4.6 3.3 8.3 8 9.3 4.7-1 8-4.7 8-9.3V6.5L12 3z"/>',
+  cams: '<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>',
+  report: '<path d="M12 5v14M5 12h14"/>',
+  history: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  me: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1-4 4-6 7.5-6s6.5 2 7.5 6"/>',
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+  run: '<circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v5M7 11l3-3 4 1 3 4h3"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  phone: '<path d="M5 4h3.5l1.5 4-2 1.3a11 11 0 0 0 6.7 6.7L16 14l4 1.5V19a1.5 1.5 0 0 1-1.6 1.5C10.6 20 4 13.4 3.5 5.6A1.5 1.5 0 0 1 5 4z"/>',
+  radio: '<rect x="5" y="8" width="14" height="13" rx="2.5"/><path d="M8 8 15 3M9 13h6M9 16.5h6"/>',
+  sos: '<path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.5v.1"/>',
+  siren: '<path d="M7 18v-6a5 5 0 0 1 10 0v6M5 18h14v3H5zM12 2v2M4.2 5.2l1.4 1.4M19.8 5.2l-1.4 1.4"/>',
+  camera: '<path d="M4 8.5h3l1.8-2.5h6.4L17 8.5h3v10.5H4z"/><circle cx="12" cy="13.5" r="3.4"/>',
+  moon: '<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  out: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/>',
+  walk: '<circle cx="13" cy="4.5" r="2"/><path d="m9 21 2.5-6 2.5 2.5V21M8 11.5l3-4 3.5 1.5 2 3.5M11 7.5l-1 6"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  swap: '<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+};
+const short = (t) => { const x = String(t || '').replace(/^[^:]+:\s*/, ''); return x.charAt(0).toUpperCase() + x.slice(1); };
+const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[k] || k}</svg>`;
+const LOGO = '<svg aria-hidden="true" width="30" height="30" viewBox="0 0 40 40" style="fill:initial;stroke:none"><path d="M20 2.2 35 7.9v11.4c0 9.3-6.3 16.2-15 18.5C11.3 35.5 5 28.6 5 19.3V7.9L20 2.2z" fill="#F5A631"/><circle cx="20" cy="19.6" r="8.6" fill="#0B1118"/><circle cx="20" cy="19.6" r="5" fill="none" stroke="#F5A631" stroke-width="1.6"/><circle cx="20" cy="19.6" r="2.1" fill="#FFD866"/></svg>';
 function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
-let ME = null, T = null, timer = null, heard = new Set(JSON.parse(sessionStorage.cg_heard || '[]')), beepT = null, audio = null;
+
+let ME = null, T = null, timer = null, heard = new Set(JSON.parse(sessionStorage.cg_heard || '[]')), beepT = null, audio = null, sig = '';
+let TAB = (location.hash.slice(1) || 'now'), CAMF = 'mine', HISF = 'all', REP = { kind: '', photo: null, url: '' };
+const TABS = [['now', 'Now'], ['cams', 'Cameras'], ['report', 'Report'], ['history', 'History'], ['me', 'Me']];
+addEventListener('hashchange', () => { TAB = location.hash.slice(1) || 'now'; render(true); });
 
 function beep(n = 3) {
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    for (let i = 0; i < n; i++) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35; o.frequency.value = i % 2 ? 660 : 990; o.connect(g); g.connect(audio.destination); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28); o.start(t); o.stop(t + 0.3); }
+    for (let i = 0; i < n; i++) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35; o.frequency.value = i % 2 ? 660 : 990; o.connect(g); g.connect(audio.destination); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3); o.start(t); o.stop(t + 0.32); }
   } catch (e) { /* no audio */ }
   if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 600]);
 }
@@ -66,78 +192,249 @@ async function boot() {
   const m = await (await fetch('/api/me')).json();
   ME = m.user;
   if (!ME) {
-    $('app').innerHTML = `<div class="hd"><b>CamGuard guard app</b></div><form class="card pad" onsubmit="login();return false"><h2 style="font-size:20px;font-weight:800;margin-bottom:6px">Sign in</h2><p class="small muted" style="margin-bottom:14px">Use the guard account the administrator gave you.</p>
-      <label class="field"><span>Username</span><input id="u" autocomplete="username"></label><label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password"></label><div class="err" id="e"></div><button class="btn primary block big">Sign in</button></form>`;
-    if (window.PV_SRC) { $('u').value = 'ali'; $('p').value = 'preview'; }
+    $('app').innerHTML = `<div class="gmain" style="padding-top:40px;max-width:420px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">${LOGO}<b style="font-size:18px">CamGuard guard app</b></div><form class="gcard gpad" onsubmit="login();return false" style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:20px;font-weight:800;margin:0">Sign in</h2><p class="small muted" style="margin:0">Use the guard account the administrator gave you.</p>
+      <label class="field"><span>Username</span><input id="u" autocomplete="username"></label><label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password"></label><div class="err" id="e"></div><button class="gbig">Sign in</button></form></div>`;
+    if (PV.page) { $('u').value = 'ali'; $('p').value = 'preview'; }
     return;
   }
   load(); clearInterval(timer); timer = setInterval(load, 2000);
   setInterval(() => document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = mmss(Date.now() / 1000 - +e.dataset.since); }), 1000);
 }
 async function login() { const r = await fetch('/api/login', { method: 'POST', body: fd({ username: $('u').value, password: $('p').value }) }); if (!r.ok) { $('e').textContent = (await r.json()).error; return; } boot(); }
-async function logout() { await fetch('/api/logout', { method: 'POST' }); boot(); }
+async function logout() { await fetch('/api/logout', { method: 'POST' }); stopLive(); boot(); }
 
-const STEP = [['dispatched', 'Alerted'], ['acknowledged', 'On the way'], ['on_scene', 'On scene'], ['verdict', 'Verdict'], ['closed', 'Closed']];
-function steps(r) {
-  const cur = STEP.findIndex((s) => s[0] === r.stage);
-  return `<div class="mini-track" style="grid-template-columns:repeat(5,1fr);--sc:var(--accent)">${STEP.map((s, n) => `<i class="${n <= cur ? 'done' : n === cur + 1 ? 'now' : ''}"></i>`).join('')}</div>
-    <div class="row-flex small muted" style="justify-content:space-between">${STEP.map((s, n) => `<span style="${n === cur ? 'color:var(--ink);font-weight:700' : ''}">${s[1]}</span>`).join('')}</div>`;
-}
-function action(i) {
-  const r = i.response;
-  if (r.stage === 'dispatched') return `<button class="go red" onclick="stage(${i.id},'acknowledged')">${svg(IC.run)}On my way</button>`;
-  if (r.stage === 'acknowledged') return `<button class="go" onclick="stage(${i.id},'on_scene')">${svg(IC.pin)}I'm there</button>`;
-  if (!r.verdict) return `<p style="font-weight:800;margin:0">What did you find?</p><div class="two"><button class="go red" onclick="realSheet(${i.id})">${svg(IC.siren)}Real incident<small>backup is called</small></button><button class="go green" onclick="normalSheet(${i.id})">${svg(IC.ok)}Normal<small>false alarm</small></button></div>`;
-  if (!r.closed) return `<div class="banner bad">${svg(IC.siren)}<span>Real incident. Backup and the control room are alerted.</span></div><button class="go green" onclick="closeSheet(${i.id})">${svg(IC.here)}Under control</button>`;
-  return '';
-}
-function taskCard(i, first) {
-  const r = i.response, threat = ['robbery', 'duress'].includes(i.kind), since = r.t.dispatched || i.t;
-  const chk = (r.stage === 'on_scene' || r.stage === 'verdict') && r.checklist.length ? `<div class="chk">${r.checklist.map((c, n) => `<label class="${c.done ? 'done' : ''}"><input type="checkbox" ${c.done ? 'checked' : ''} onchange="tick(${i.id},${n},this.checked)"><span>${esc(c.text)}</span></label>`).join('')}</div>` : '';
-  return `<div class="task ${first && !heard.has(i.id) ? 'flash' : ''}"><div class="band ${threat ? '' : i.kind === 'camera_offline' || i.kind === 'camera_tamper' || i.kind === 'video_fake' ? 'amber' : ''}"><span class="k">${r.stage === 'dispatched' ? 'Go now' : r.stage === 'acknowledged' ? 'On the way' : r.stage === 'on_scene' ? 'On scene' : 'Real incident'}${i.drill ? ' · drill' : ''}</span><span class="tmr" data-since="${since}">${mmss(Date.now() / 1000 - since)}</span></div>
-    ${i.has_snap ? `<img src="${SNAP(i.id)}" alt="What the camera saw (faces blurred)">` : ''}
-    <div class="body"><h2>${esc(i.title)}</h2><div class="where">${svg(IC.pin)}${esc(i.cam_name)}</div>
-    <div class="brief"><b>What to do:</b> ${esc(r.brief)}</div>${steps(r)}${action(i)}${chk}
-    ${T.duty_phone ? `<a class="go ghost" href="tel:${esc(T.duty_phone.replace(/\s/g, ''))}" style="height:52px;font-size:15px;text-decoration:none">${svg(IC.phone)}Call the control room</a>` : ''}</div></div>`;
-}
 async function load() {
   const r = await fetch('/api/my/tasks'); if (r.status === 401) return boot();
   T = await r.json();
-  if (document.querySelector('#dur[data-busy]') || $('sheet').innerHTML) return;
-  const act = T.active;
-  const fresh = act.filter((i) => !heard.has(i.id));
-  if (fresh.length) { beep(); clearInterval(beepT); beepT = setInterval(() => (T.active.some((i) => i.response.stage === 'dispatched') ? beep(2) : clearInterval(beepT)), 8000); }
-  const g = T.guard || {};
-  $('app').innerHTML = `<div class="hd"><span class="av c0">${esc((T.me || '?')[0])}</span><div class="grow"><b>${esc(T.me)}</b><div class="small muted">${esc(T.site)}${g.zone ? ' · ' + esc(g.zone) : ''}</div></div><button class="btn small" onclick="location.href=FULL+'?switch=1'">Switch</button><button class="btn small" onclick="logout()">Sign out</button></div>
-    ${!T.guard ? '<div class="banner warn small">This account is not linked to a guard yet. Ask the administrator to add your username to your guard profile.</div>' : ''}
-    ${act.length ? act.map((i, n) => (n === 0 ? taskCard(i, true) : `<a class="other" href="#" onclick="return false"><span class="chip bad">Also open</span><span class="grow ellip">${esc(i.title)}</span></a>`)).join('')
-      : `<div class="task done"><div class="band calm"><span class="k">All calm</span></div><div class="body"><h2>No alert for you</h2><p class="muted small" style="margin:0">Keep this page open. When a camera sees something near you, it appears here with a sound and vibration.</p></div></div>`}
-    ${T.recent.length ? `<div class="card"><div class="card-h"><h2>Earlier</h2></div><div class="list">${T.recent.map((i) => `<div class="item"><span class="grow"><span class="t">${esc(i.title)}</span><br><span class="s">${ago(i.t)} · ${i.response.verdict ? (i.response.verdict.real ? 'Real' : 'Normal: ' + esc(i.response.verdict.reason)) : 'Closed'}</span></span></div>`).join('')}</div></div>` : ''}
-    <div style="margin-top:auto"><p class="small muted" style="margin:0 0 8px">Hold for 2 seconds to send a silent alarm. Your phone makes no sound.</p><button class="duress" id="dur"><i id="durF"></i><span>Hold for silent alarm</span></button></div>
-    <p class="small muted" style="text-align:center">Supervisor? <a href="${FULL}">Open the full app</a></p>`;
-  act.forEach((i) => heard.add(i.id)); try { sessionStorage.cg_heard = JSON.stringify([...heard].slice(-200)); } catch (e) { /* private */ }
-  wire();
+  const fresh = T.active.filter((i) => !heard.has(i.id));
+  if (fresh.length) {
+    beep(); clearInterval(beepT); beepT = setInterval(() => (T.active.some((i) => i.response.stage === 'dispatched') ? beep(2) : clearInterval(beepT)), 8000);
+    if (TAB !== 'now') { location.hash = 'now'; return; }
+  }
+  render(false);
+  T.active.forEach((i) => heard.add(i.id)); try { sessionStorage.cg_heard = JSON.stringify([...heard].slice(-200)); } catch (e) { /* private */ }
 }
-async function call(url, body, msg) { const r = await fetch(url, { method: 'POST', body: fd(body) }); const j = await r.json().catch(() => ({})); toast(j.error || msg || j.result || 'Sent'); $('sheet').innerHTML = ''; load(); return !j.error; }
+
+/* ---------- shell ---------- */
+const status = () => (T.guard && T.guard.status) || 'On shift';
+const stCls = () => ({ 'On break': 'brk', 'Off shift': 'off', 'Off duty': 'off' }[status()] || 'on');
+const initials = (n) => String(n || '?').split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase();
+function nav() {
+  const n = T.active.length;
+  const tabs = TABS.map(([k, l]) => k === 'report'
+    ? `<a class="gtab plus ${TAB === k ? 'on' : ''}" href="#report"><span class="ic">${svg('report')}</span>${l}</a>`
+    : `<a class="gtab ${TAB === k ? 'on' : ''}" href="#${k}"><span class="ic">${svg(k)}${k === 'now' && n && TAB !== 'now' ? '<i class="dot"></i>' : ''}</span>${l}</a>`).join('');
+  const side = `<div class="lg">${LOGO}<div><b>CamGuard</b><small>Guard app</small></div></div>
+    ${TABS.map(([k, l]) => `<a class="${TAB === k ? 'on' : ''}" href="#${k}">${svg(k)}${l === 'Report' ? 'Report something' : l}${k === 'now' && n ? `<span class="n">${n}</span>` : ''}</a>`).join('')}
+    <div class="sp"></div>
+    ${T.guard ? `<div class="duty"><small>My status</small>${seg()}</div>` : ''}
+    <a href="#" onclick="theme();return false">${svg(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}Light or dark</a>
+    ${T.role !== 'guard' ? `<a href="${FULL}">${svg('swap')}Open the full app</a>` : ''}
+    <a href="#" onclick="logout();return false">${svg('out')}Sign out</a>`;
+  return { tabs, side };
+}
+function seg() { return `<div class="gseg">${['On shift', 'On break', 'Off shift'].map((s, n) => `<button class="${status() === s ? 'on s' + n : ''}" onclick="setStatus('${s}')">${s === 'On shift' ? 'On duty' : s === 'On break' ? 'Break' : 'Off'}</button>`).join('')}</div>`; }
+function hdr(title, sub) {
+  const g = T.guard || {};
+  return `<div class="gtop"><span class="gav">${esc(initials(T.me))}<i class="${stCls()}"></i></span><div style="flex:1;min-width:0"><b>${esc(title)}</b><small>${esc(sub)}</small></div>
+    ${T.guard ? `<button class="gpill ${stCls()}" onclick="location.hash='me'">${status() === 'On shift' ? 'On duty' : esc(status())}</button>` : ''}</div>`;
+}
+
+function render(force) {
+  if (!T) return;
+  if ($('sheet').innerHTML || document.querySelector('#sos[data-busy]')) return;
+  const page = (PAGE[TAB] || PAGE.now)();
+  // re-draw only when something the guard can see changed, so typing, scrolling and live pictures are not disturbed
+  const s = TAB + '|' + page.key;
+  if (!force && s === sig) { const nv = nav(); const sd = document.querySelector('.gside'); if (sd && sd.dataset.h !== nv.side) { sd.innerHTML = nv.side; sd.dataset.h = nv.side; } return; }
+  if (!force && TAB === 'report' && document.querySelector('.gmain')) return;
+  sig = s; stopLive();
+  const nv = nav(), y = scrollY;
+  $('app').innerHTML = `<aside class="gside">${nv.side}</aside><div class="gcol">${page.html}</div><nav class="gtabs" aria-label="Guard app">${nv.tabs}</nav>`;
+  if (!force) scrollTo(0, y); else scrollTo(0, 0);
+  startLive(); wire();
+}
+
+/* ---------- live pictures: a few frames a second, only for pictures on screen ---------- */
+let LIVE = [];
+function startLive() {
+  document.querySelectorAll('img[data-live]').forEach((img) => {
+    const id = img.dataset.live; let tm = 0; const o = { img, dead: false };
+    const next = (w) => { tm = setTimeout(() => { if (!o.dead) img.src = STILL(id); }, w); };
+    img.onload = () => { img.style.visibility = ''; next(document.hidden ? 2000 : 250); };
+    img.onerror = () => { img.style.visibility = 'hidden'; next(4000); };
+    o.stop = () => { o.dead = true; clearTimeout(tm); };
+    img.src = STILL(id); LIVE.push(o);
+  });
+}
+function stopLive() { LIVE.forEach((o) => o.stop()); LIVE = []; }
+
+/* ---------- Now ---------- */
+const STEP = [['dispatched', 'Alerted'], ['acknowledged', 'On the way'], ['on_scene', 'On scene'], ['verdict', 'Verdict']];
+function steps(r) {
+  const cur = r.stage === 'closed' ? 3 : STEP.findIndex((s) => s[0] === r.stage);
+  return `<div class="gsteps">${STEP.map((s, n) => `<div class="${n <= cur ? 'd' : ''} ${n === cur ? 'c' : ''}"><span></span>${s[1]}</div>`).join('')}</div>`;
+}
+function action(i) {
+  const r = i.response;
+  if (r.stage === 'dispatched') return `<button class="gbig red" onclick="stage(${i.id},'acknowledged')">${svg('run')}I'm on my way</button>`;
+  if (r.stage === 'acknowledged') return `<button class="gbig" onclick="stage(${i.id},'on_scene')">${svg('pin')}I'm there</button>`;
+  if (!r.verdict) return `<b style="font-size:15px">What did you find?</b><div class="gtwo"><button class="gbig red" onclick="realSheet(${i.id})">${svg('siren')}Real incident<small>backup is called</small></button><button class="gbig green" onclick="normalSheet(${i.id})">${svg('check')}Normal<small>false alarm</small></button></div>`;
+  if (!r.closed) return `<div class="gbrief" style="background:var(--bad-soft)"><b style="color:var(--bad)">Real incident.</b> Backup and the control room are alerted.</div><button class="gbig green" onclick="closeSheet(${i.id})">${svg('check')}Under control</button>`;
+  return '';
+}
+function alertCard(i) {
+  const r = i.response, cam = (T.all_cams || []).find((c) => c.id === i.cam), since = r.t.dispatched || i.t;
+  const threat = ['robbery', 'duress'].includes(i.kind), camKind = ['camera_offline', 'camera_tamper', 'video_fake'].includes(i.kind);
+  const label = r.stage === 'dispatched' ? 'Go now' : r.stage === 'acknowledged' ? 'You are on the way' : r.stage === 'on_scene' ? 'You are on scene' : 'Real incident';
+  const chk = (r.stage === 'on_scene' || r.stage === 'verdict') && r.checklist.length ? `<div class="gchk">${r.checklist.map((c, n) => `<label class="${c.done ? 'done' : ''}"><input type="checkbox" ${c.done ? 'checked' : ''} onchange="tick(${i.id},${n},this.checked)"><span>${esc(c.text)}</span></label>`).join('')}</div>` : '';
+  const pic = i.has_snap ? `<div class="gpic"><img src="${SNAP(i.id)}" alt="What the camera saw (faces blurred)"><span class="tag"><i></i>${esc(cam ? cam.name : i.cam_name)} · snapshot</span></div>` : '';
+  return `<div class="galert ${camKind ? 'calm' : ''} ${!heard.has(i.id) ? 'flash' : ''}"><div class="gband"><span class="pulse"></span><b>${label}${i.drill ? ' · drill' : ''}</b><span class="t" data-since="${since}">${mmss(Date.now() / 1000 - since)}</span></div>${pic}
+    <div class="gbody"><h1>${esc(short(i.title))}</h1><div class="gwhere">${svg('pin')}${esc(i.cam_name)}</div>
+    <div class="gbrief"><b>What to do:</b> ${esc(r.brief)}</div>${steps(r)}${action(i)}${chk}</div></div>`;
+}
+function helpRow() {
+  const g = T.guard || {}, tel = (T.duty_phone || '').replace(/\s/g, '');
+  return `<div class="gthree">${tel ? `<a class="gsm" href="tel:${esc(tel)}">${svg('phone')}Control room</a>` : `<span class="gsm" style="opacity:.5">${svg('phone')}No number set</span>`}
+    <span class="gsm">${svg('radio')}${esc(g.radio || 'Radio')}</span><button class="gsm bad" onclick="backupSheet()">${svg('sos')}Need backup</button></div>`;
+}
+function camTile(c, big) {
+  const st = c.state === 'ok' ? '' : c.state === 'offline' || c.state === 'tamper' ? 'b' : 'w';
+  const body = c.state === 'offline' ? `<span class="na">Offline: no video</span>` : `<img data-live="${esc(c.id)}" alt="${esc(c.name)} live">`;
+  return `<div class="gcam ${big ? 'big' : ''}" onclick="full('${esc(c.id)}')">${body}<span class="live">LIVE</span><div class="nm">${esc(c.name)}<i class="${st}"></i></div></div>`;
+}
+function rounds() {
+  if (!T.rounds.length) return '';
+  const d = T.rounds.filter((x) => x.done).length;
+  return `<div class="gcard gpad"><div style="display:flex;align-items:center"><b style="font-size:14px">Today's rounds</b><span style="margin-left:auto;font-size:12.5px;font-weight:700;color:var(--accent)">${d} of ${T.rounds.length}</span></div><div style="margin-top:6px">
+    ${T.rounds.map((x, n) => `<div class="grow ${x.done ? 'dn' : ''}"><button class="tick ${x.done ? 'd' : ''}" onclick="round(${n},${x.done ? 0 : 1})" aria-label="${x.done ? 'Undo' : 'Mark done'}">${x.done ? svg('check') : ''}</button><div class="tx"><b>${esc(x.text)}</b></div></div>`).join('')}</div></div>`;
+}
+function statsRow() {
+  const s = T.stats || {};
+  return `<div class="gstats"><div class="gstat"><small>Alerts, 30 days</small><b>${s.sent ?? 0}</b></div><div class="gstat"><small>Avg to scene</small><b>${mmss(s.avg_scene)}</b></div><div class="gstat"><small>Missed</small><b style="color:${s.missed ? 'var(--bad)' : 'var(--ok)'}">${s.missed ?? 0}</b></div></div>`;
+}
+const PAGE = {};
+PAGE.now = () => {
+  const g = T.guard || {}, act = T.active, sub = [T.site, g.zone].filter(Boolean).join(' · ');
+  const nolink = !T.guard ? `<div class="gbrief" style="background:var(--warn-soft)">This account is not linked to a guard yet. Ask the administrator to add your username to your guard profile.</div>` : '';
+  let left, right;
+  if (act.length) {
+    left = alertCard(act[0]) + helpRow() + act.slice(1).map((i) => `<div class="gcard gpad" style="display:flex;gap:10px;align-items:center"><span class="gtag real">Also open</span><b style="font-size:14px;flex:1">${esc(i.title)}</b></div>`).join('');
+    const c = (T.all_cams || []).find((x) => x.id === act[0].cam);
+    right = (c ? `<div class="glbl">Watch it live</div><div class="gcams">${camTile(c, true)}</div>` : '') + (T.cams.length ? `<div class="glbl">My cameras</div><div class="gcams">${T.cams.filter((x) => !c || x.id !== c.id).map((x) => camTile(x)).join('')}</div>` : '');
+  } else {
+    const brk = status() !== 'On shift';
+    left = `<div class="gclear ${brk ? 'brk' : ''}"><span class="ic">${svg(brk ? 'moon' : 'now')}</span><div><div class="k">${brk ? esc(status().toUpperCase()) : 'ALL CLEAR'}</div><b>${brk ? 'You will be sent last' : 'No alerts for you'}</b><p>${brk ? 'Switch back to On duty when you are ready.' : 'Keep this open. It rings and vibrates when something happens near you.'}</p></div></div>`
+      + statsRow() + rounds()
+      + `<div class="gtwo" style="grid-template-columns:1fr 1.3fr">${status() === 'On shift' ? `<button class="gbig ghost" onclick="setStatus('On break')">${svg('moon')}Take a break</button>` : `<button class="gbig ghost" onclick="setStatus('On shift')">${svg('now')}Back on duty</button>`}<button class="gsos" id="sos">${'<i id="sosF"></i>'}${svg('sos')}<span>Hold 2 s for silent SOS</span></button></div>`;
+    right = T.cams.length ? `<div class="glbl">My cameras</div><div class="gcams">${T.cams.map((x, n) => camTile(x, n === 0)).join('')}</div>` : `<div class="gcard gempty">No cameras are assigned to you yet.</div>`;
+    const recent = T.recent.slice(0, 3);
+    if (recent.length) right += `<div class="glbl">Last alerts</div><div class="gcard gpad">${recent.map(histRow).join('')}<a href="#history" style="display:block;margin-top:8px;font-size:13px;font-weight:700">See all history</a></div>`;
+  }
+  const html = hdr(T.me, sub || 'Guard') + `<div class="gmain">${nolink}<div class="gwide"><div>${left}</div><div>${right}</div></div></div>`;
+  return { html, key: JSON.stringify([act.map((i) => [i.id, i.response.stage, i.response.verdict, i.response.checklist]), status(), T.rounds, T.cams.map((c) => c.state), T.recent.length, document.documentElement.dataset.theme]) };
+};
+
+/* ---------- Cameras ---------- */
+PAGE.cams = () => {
+  const all = T.all_cams || [], mine = all.filter((c) => c.mine), bad = all.filter((c) => c.state !== 'ok');
+  const list = CAMF === 'mine' ? mine : CAMF === 'issues' ? bad : all;
+  const alertCam = T.active[0] && T.active[0].cam;
+  const html = hdr('Cameras', `${mine.length} assigned to you · ${all.length} on site`) + `<div class="gmain">
+    <div class="gchips">${[['mine', 'Mine ' + mine.length], ['all', 'All ' + all.length], ['issues', 'Issues ' + bad.length]].map(([k, l]) => `<button class="gchip ${CAMF === k ? 'on' : ''}" onclick="CAMF='${k}';render(true)">${l}</button>`).join('')}</div>
+    ${alertCam ? `<div class="gbrief">${esc((all.find((c) => c.id === alertCam) || {}).name || 'A camera')} has your open alert. Tap a picture to watch it full screen.</div>` : ''}
+    ${list.length ? `<div class="gcams">${list.map((c, n) => camTile(c, n === 0 && list.length !== 2)).join('')}</div>` : `<div class="gcard gempty">${CAMF === 'mine' ? 'No cameras are assigned to you yet. Ask the administrator.' : 'Nothing here.'}</div>`}
+    <p class="small muted" style="margin:0">You can only open the cameras you cover. The control room sees all of them.</p></div>`;
+  return { html, key: JSON.stringify([CAMF, all.map((c) => [c.id, c.state]), alertCam, document.documentElement.dataset.theme]) };
+};
+
+/* ---------- Report ---------- */
+PAGE.report = () => {
+  const g = T.guard || {};
+  const html = hdr('Report something', 'The control room sees it at once') + `<div class="gmain narrow"><form id="repF" onsubmit="sendReport();return false" style="display:flex;flex-direction:column;gap:10px">
+    <div class="glbl">What is it?</div><div class="gcats">${(T.report_kinds || []).map((k) => `<button type="button" class="gcat ${REP.kind === k ? 'on' : ''}" onclick="pickKind(this,'${esc(k)}')">${esc(k)}</button>`).join('')}</div>
+    <div class="glbl">Where</div><input class="gin" name="where" value="${esc(g.zone || '')}" placeholder="For example: back of Block A, near the water tank">
+    <div class="glbl">Photo (optional)</div><div class="gphoto">${REP.url ? `<img src="${REP.url}" alt="Your photo">` : ''}<label>${svg('camera')}${REP.url ? 'Take another' : 'Take or choose a photo'}<input type="file" accept="image/*" capture="environment" class="hide" onchange="pickPhoto(this.files[0])"></label></div>
+    <div class="glbl">What did you see?</div><textarea class="gin" name="note" placeholder="Short and clear: who, what, which way they went"></textarea>
+    <button class="gbig" style="margin-top:6px">Send to control room</button></form>
+    ${T.reports && T.reports.length ? `<div class="glbl">Your reports</div><div class="gcard gpad">${T.reports.map((i) => `<div class="grow"><div class="tx"><b>${esc(i.title.replace(/^Guard report:\s*/, ''))}</b><small>${when(i.t)} · ${i.status === 'pending_confirm' ? 'Waiting for the control room' : i.status === 'rejected' ? 'Checked: normal' : 'Confirmed'}</small></div></div>`).join('')}</div>` : ''}</div>`;
+  return { html, key: 'report' };
+};
+function pickKind(b, k) { REP.kind = k; document.querySelectorAll('.gcat').forEach((x) => x.classList.toggle('on', x === b)); }
+function pickPhoto(f) { if (!f) return; REP.photo = f; if (REP.url) URL.revokeObjectURL(REP.url); REP.url = URL.createObjectURL(f); const n = $('repF').note.value, w = $('repF').where.value; render(true); $('repF').note.value = n; $('repF').where.value = w; }
+async function sendReport() {
+  const f = $('repF'); if (!REP.kind) return toast('Pick what it is first');
+  const body = fd({ kind: REP.kind, note: f.note.value, where: f.where.value }); if (REP.photo) body.append('photo', REP.photo);
+  const r = await fetch('/api/my/report', { method: 'POST', body }); const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) return toast(j.error || 'Not sent. Use the radio.');
+  toast('Sent. The control room has it.'); REP = { kind: '', photo: null, url: '' }; await load(); render(true);
+}
+
+/* ---------- History ---------- */
+const verdictTag = (i) => { const r = i.response || {}; if (i.drill || i.kind === 'drill') return '<span class="gtag drill">Drill</span>'; if (!r.verdict) return '<span class="gtag open">Open</span>'; return r.verdict.real ? '<span class="gtag real">Real</span>' : '<span class="gtag norm">Normal</span>'; };
+function histRow(i) {
+  const r = i.response || {}, t = r.t || {}, sc = t.on_scene && t.dispatched ? 'At scene in ' + mmss(t.on_scene - t.dispatched) : r.verdict ? (r.verdict.real ? 'Real' : 'Normal: ' + (r.verdict.reason || '')) : '';
+  return `<div class="grow">${i.has_snap ? `<img class="gthumb" src="${SNAP(i.id)}" alt="">` : `<span class="gthumb" style="display:grid;place-items:center;color:var(--ink2)">${svg('clock')}</span>`}<div class="tx"><b>${esc(short(i.title))}</b><small>${when(i.t)}${sc ? ' · ' + esc(sc) : ''}</small></div>${verdictTag(i)}</div>`;
+}
+PAGE.history = () => {
+  const s = T.stats || {}, wk = s.week || [], mx = Math.max(60, ...wk.map((d) => d.scene));
+  const all = [...T.active, ...T.recent];
+  const list = all.filter((i) => { const v = (i.response || {}).verdict; return HISF === 'all' || (HISF === 'real' && v && v.real) || (HISF === 'normal' && v && !v.real && !i.drill) || (HISF === 'drill' && (i.drill || i.kind === 'drill')); });
+  const html = hdr('My history', 'Last 30 days') + `<div class="gmain"><div class="gwide"><div>
+    <div class="gcard gpad"><div class="gstats" style="grid-template-columns:repeat(3,auto);justify-content:start;gap:22px"><div><small class="muted small">Alerts answered</small><div style="font-size:26px;font-weight:800">${s.answered ?? 0}<span class="muted" style="font-size:15px"> / ${s.sent ?? 0}</span></div></div><div><small class="muted small">Avg to scene</small><div style="font-size:26px;font-weight:800">${mmss(s.avg_scene)}</div></div><div><small class="muted small">Missed</small><div style="font-size:26px;font-weight:800;color:${s.missed ? 'var(--bad)' : 'var(--ok)'}">${s.missed ?? 0}</div></div></div>
+    <div class="gbars">${wk.map((d, n) => `<div class="${n === wk.length - 1 ? 'td' : ''}" title="${d.scene ? mmss(d.scene) : 'no alerts'}"><span style="height:${d.scene ? Math.max(8, Math.round(56 * d.scene / mx)) : 4}px"></span><small>${esc(d.day)}</small></div>`).join('')}</div>
+    <div class="small muted" style="margin-top:6px">Time to reach the scene each day this week. Shorter is better.</div></div></div>
+    <div><div class="gchips">${[['all', 'All'], ['real', 'Real'], ['normal', 'Normal'], ['drill', 'Drills']].map(([k, l]) => `<button class="gchip ${HISF === k ? 'on' : ''}" onclick="HISF='${k}';render(true)">${l}</button>`).join('')}</div>
+    <div class="gcard gpad">${list.length ? list.map(histRow).join('') : '<div class="gempty">No alerts here yet.</div>'}</div></div></div></div>`;
+  return { html, key: JSON.stringify([HISF, all.map((i) => [i.id, (i.response || {}).stage]), s]) };
+};
+
+/* ---------- Me ---------- */
+function kv(ic, k, v) { return `<div class="grow gkv"><span class="ic">${svg(ic)}</span><div class="tx"><b>${esc(k)}</b></div><span class="v">${v}</span></div>`; }
+PAGE.me = () => {
+  const g = T.guard || {}, tel = (T.duty_phone || '').replace(/\s/g, '');
+  const html = `<div class="gmain narrow" style="padding-top:18px"><div class="gme"><span class="gav">${esc(initials(T.me))}</span><b>${esc(T.me)}</b><small>${esc(g.title || 'Security guard')} · ${esc(T.site)}</small></div>
+    ${T.guard ? `<div class="gcard gpad" style="display:flex;flex-direction:column;gap:10px"><div><b style="font-size:15px">My status</b><div class="small muted">${status() === 'On shift' ? 'You get alerts first.' : status() === 'On break' ? 'You get alerts only if nobody else is free.' : 'You get no alerts.'}${g.shift ? ' Shift ' + esc(g.shift) + '.' : ''}</div></div>${seg()}</div>` : ''}
+    <div class="gcard gpad">${kv('pin', 'My area', esc(g.zone || 'Not set'))}${kv('cams', 'My cameras', esc((g.cams || []).join(', ') || 'None'))}${kv('radio', 'Radio', esc(g.radio || 'Not set'))}${kv('clock', 'Shift', esc(g.shift || 'Not set'))}</div>
+    <div class="gcard gpad">${kv('phone', 'Control room', tel ? `<a href="tel:${esc(tel)}">${esc(T.duty_phone)}</a>` : 'Not set')}${kv('walk', 'Backup guard', esc(T.backup || 'None on duty'))}${kv(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', 'Light or dark', `<button class="gchip" onclick="theme()">${document.documentElement.dataset.theme === 'dark' ? 'Dark' : 'Light'}</button>`)}</div>
+    ${T.role !== 'guard' ? `<a class="gbig ghost" href="${FULL}">${svg('swap')}Open the full app</a>` : ''}
+    <button class="gbig ghost" style="color:var(--bad)" onclick="logout()">${svg('out')}Sign out</button></div>`;
+  return { html, key: JSON.stringify([g, status(), T.backup, document.documentElement.dataset.theme]) };
+};
+
+/* ---------- actions ---------- */
+function theme() { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.cg_theme = r.dataset.theme; } catch (e) { /* private */ } render(true); }
+async function call(url, body, msg) { const r = await fetch(url, { method: 'POST', body: fd(body) }); const j = await r.json().catch(() => ({})); toast(j.error || msg || j.result || 'Sent'); $('sheet').innerHTML = ''; await load(); render(true); return !j.error; }
 const stage = (id, s) => call(`/api/incident/${id}/stage`, { stage: s }, s === 'acknowledged' ? 'Control room knows you are on the way' : 'Control room knows you are there');
 const tick = (id, n, d) => fetch(`/api/incident/${id}/check`, { method: 'POST', body: fd({ idx: n, done: d ? 1 : 0 }) });
-function sheet(title, name, list, extra, onsubmit) {
+const setStatus = (s) => call('/api/my/status', { status: s }, s === 'On shift' ? 'You are on duty' : s === 'On break' ? 'Break started. You will be sent last.' : 'You are off shift. No alerts.');
+const round = (n, d) => call('/api/my/round', { idx: n, done: d }, d ? 'Round done' : 'Round undone');
+function sheet(title, name, list, extra, onsubmit, send = 'Send') {
   $('sheet').innerHTML = `<div class="sheet" onclick="if(event.target===this)this.parentNode.innerHTML=''"><form onsubmit="return false"><h3>${title}</h3>${list ? `<div class="opts">${list.map((x) => `<label><input type="radio" name="${name}" value="${esc(x)}" required>${esc(x)}</label>`).join('')}</div>` : ''}
-    ${extra || ''}<label class="field"><span>Note (optional)</span><input name="note"></label><div class="two"><button type="button" class="go ghost" style="height:56px" onclick="$('sheet').innerHTML=''">Cancel</button><button class="go" style="height:56px" type="submit">Send</button></div></form></div>`;
+    ${extra || ''}<label class="field"><span>Note (optional)</span><input name="note"></label><div class="gtwo" style="grid-template-columns:1fr 1fr"><button type="button" class="gbig ghost" onclick="$('sheet').innerHTML=''">Cancel</button><button class="gbig" style="height:52px;font-size:15px" type="submit">${send}</button></div></form></div>`;
   const f = $('sheet').querySelector('form'); f.onsubmit = (e) => { e.preventDefault(); onsubmit(new FormData(f)); };
 }
 const realSheet = (id) => sheet('Real incident', '', null, '<p class="small muted" style="margin:0">The control room and backup are alerted at once. Stay safe and keep watching.</p>', (f) => call(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }, 'Backup is on the way'));
 const normalSheet = (id) => sheet('Why was it normal?', 'reason', T.false_reasons, '', (f) => call(`/api/incident/${id}/verdict`, { real: 0, reason: f.get('reason'), note: f.get('note') || '' }, 'Closed as normal. Thank you.'));
 const closeSheet = (id) => sheet('What was done?', 'action', T.real_actions, '', (f) => call(`/api/incident/${id}/close`, { action: f.get('action'), note: f.get('note') || '' }, 'Closed. Well done.'));
+const backupSheet = () => sheet('Call for backup?', '', null, '<p class="small muted" style="margin:0">The control room and the next guard are alerted at once, quietly. Your phone makes no sound.</p>', (f) => sendSos(f.get('note') || 'Backup requested during an alert'), 'Call backup');
+function full(id) {
+  const c = (T.all_cams || []).find((x) => x.id === id); if (!c || c.state === 'offline') return;
+  if (!c.mine && T.role === 'guard') return toast('You can only open the cameras you cover');
+  const d = document.createElement('div'); d.className = 'gfull';
+  d.innerHTML = `<div class="bar"><b style="flex:1">${esc(c.name)} · live</b><button class="gchip" onclick="this.closest('.gfull').remove()">${svg('x')} Close</button></div><img data-live="${esc(id)}" alt="${esc(c.name)} live">`;
+  document.body.appendChild(d);
+  const img = d.querySelector('img'); const go = () => { if (!document.body.contains(img)) return; img.src = STILL(id); }; img.onload = () => setTimeout(go, 250); go();
+}
 function wire() {
-  const b = $('dur'), f = $('durF'); if (!b) return; let t0 = 0, raf = 0;
+  const b = $('sos'), f = $('sosF'); if (!b) return; let t0 = 0, raf = 0;
   const stop = () => { cancelAnimationFrame(raf); f.style.width = '0'; delete b.dataset.busy; };
-  const step = () => { const p = Math.min(1, (performance.now() - t0) / 2000); f.style.width = p * 100 + '%'; if (p >= 1) { stop(); send(); } else raf = requestAnimationFrame(step); };
+  const step = () => { const p = Math.min(1, (performance.now() - t0) / 2000); f.style.width = p * 100 + '%'; if (p >= 1) { stop(); sendSos(''); } else raf = requestAnimationFrame(step); };
   b.onpointerdown = (e) => { e.preventDefault(); b.dataset.busy = 1; t0 = performance.now(); raf = requestAnimationFrame(step); };
   b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
   b.oncontextmenu = (e) => e.preventDefault();
 }
-async function send() { const r = await fetch('/api/duress', { method: 'POST', body: fd({ note: '' }) }); toast(r.ok ? 'Sent quietly. Help is coming.' : 'Not sent. Use the radio.'); load(); }
+async function sendSos(note) { const r = await fetch('/api/duress', { method: 'POST', body: fd({ note }) }); $('sheet').innerHTML = ''; toast(r.ok ? 'Sent quietly. Help is coming.' : 'Not sent. Use the radio.'); load(); }
 boot();
 </script>
 </body>
