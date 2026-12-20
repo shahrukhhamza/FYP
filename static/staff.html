@@ -108,7 +108,7 @@ async function load() {
   const fresh = act.filter((i) => !heard.has(i.id));
   if (fresh.length) { beep(); clearInterval(beepT); beepT = setInterval(() => (T.active.some((i) => i.response.stage === 'dispatched') ? beep(2) : clearInterval(beepT)), 8000); }
   const g = T.guard || {};
-  $('app').innerHTML = `<div class="hd"><span class="av c0">${esc((T.me || '?')[0])}</span><div class="grow"><b>${esc(T.me)}</b><div class="small muted">${esc(T.site)}${g.zone ? ' · ' + esc(g.zone) : ''}</div></div><button class="btn small" onclick="logout()">Sign out</button></div>
+  $('app').innerHTML = `<div class="hd"><span class="av c0">${esc((T.me || '?')[0])}</span><div class="grow"><b>${esc(T.me)}</b><div class="small muted">${esc(T.site)}${g.zone ? ' · ' + esc(g.zone) : ''}</div></div><button class="btn small" onclick="location.href=FULL+'?switch=1'">Switch</button><button class="btn small" onclick="logout()">Sign out</button></div>
     ${!T.guard ? '<div class="banner warn small">This account is not linked to a guard yet. Ask your supervisor to add your username to your guard profile.</div>' : ''}
     ${act.length ? act.map((i, n) => (n === 0 ? taskCard(i, true) : `<a class="other" href="#" onclick="return false"><span class="chip bad">Also open</span><span class="grow ellip">${esc(i.title)}</span></a>`)).join('')
       : `<div class="task done"><div class="band calm"><span class="k">All calm</span></div><div class="body"><h2>No alert for you</h2><p class="muted small" style="margin:0">Keep this page open. When a camera sees something near you, it appears here with a sound and vibration.</p></div></div>`}

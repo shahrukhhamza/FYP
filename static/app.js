@@ -155,17 +155,47 @@ async function boot() {
   stopLive();
   const m = await api('/api/me'); ROLES = m.roles || {};
   if (m.user) {
-    if (!m.user.perms.includes('view') && m.user.perms.includes('respond')) { location.href = SRC.page('staff'); return; }
+    if (!m.user.perms.includes('view') && m.user.perms.includes('respond') && !/[?&]switch/.test(location.search)) { location.href = SRC.page('staff'); return; }
+    if (!m.user.perms.includes('view')) { showAuth(m); return; }
     ME = m.user; PERMS = m.user.perms; $('auth').classList.add('hide'); $('shell').classList.remove('hide');
-    $('meBtn').textContent = initials(ME.full_name); $('meBtn').title = ME.full_name;
     await Promise.all([refreshState(), refreshGuards(), refreshStaff()]);
     route(); startLive();
     if (isAdmin() && !m.onboarded) onboard();
   } else {
-    ME = null; $('shell').classList.add('hide'); $('auth').classList.remove('hide');
-    $('loginBox').classList.toggle('hide', !!m.setup); $('setupBox').classList.toggle('hide', !m.setup);
-    if (m.setup) $('sr').innerHTML = ruleHtml();
+    showAuth(m);
   }
+}
+async function showAuth(m) {
+  ME = null; $('shell').classList.add('hide'); $('auth').classList.remove('hide');
+  $('loginBox').classList.toggle('hide', !!m.setup); $('setupBox').classList.toggle('hide', !m.setup);
+  if (m.setup) { $('sr').innerHTML = ruleHtml(); return; }
+  const acc = await api('/api/accounts'); const list = Array.isArray(acc) ? acc : [];
+  $('recent').innerHTML = list.length ? `<div class="recent"><div class="h">Continue as</div>${list.map((a) => `<button type="button" onclick="switchTo(${a.id})">${avatar(a.full_name)}<span class="grow"><b>${esc(a.full_name)}</b><br><span class="small muted">${esc(a.role_label)}</span></span><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`).join('')}</div><div class="or"><span>or sign in to another account</span></div>` : '';
+}
+function toggleRail() { const sh = $('shell'); sh.classList.toggle('slim'); try { localStorage.cg_slim = sh.classList.contains('slim') ? '1' : ''; } catch (e) { /* private */ } }
+try { if (localStorage.cg_slim) document.addEventListener('DOMContentLoaded', () => $('shell').classList.add('slim')); } catch (e) { /* private */ }
+async function acctMenu(e) {
+  e.stopPropagation(); const m = $('acctMenu');
+  if (!m.classList.contains('hide')) { m.classList.add('hide'); return; }
+  m.innerHTML = '<div class="h">Switch profile</div><div class="skeleton" style="height:44px;margin:4px"></div>'; m.classList.remove('hide');
+  const acc = await api('/api/accounts'); const list = Array.isArray(acc) ? acc : [];
+  m.innerHTML = `<div class="h">Switch profile</div>${list.map((a) => `<button class="${a.current ? 'cur' : ''}" onclick="switchTo(${a.id})">${avatar(a.full_name)}<span class="grow" style="min-width:0"><span class="ellip" style="display:block">${esc(a.full_name)}</span><span class="small muted">${esc(a.role_label)}</span></span>${a.current ? ic('check') : ''}</button>`).join('')}
+    <button onclick="addProfile()">${ic('plus')}Add another profile</button><hr><a href="#account" onclick="$('acctMenu').classList.add('hide')">${ic('user')}My account</a><button onclick="logout()">${ic('back')}Sign out of ${esc(ME.full_name.split(' ')[0])}</button>`;
+}
+addEventListener('click', (e) => { const m = $('acctMenu'); if (m && !m.classList.contains('hide') && !e.target.closest('#acctMenu')) m.classList.add('hide'); });
+async function switchTo(id) {
+  if (ME && ME.id === id) { $('acctMenu').classList.add('hide'); return; }
+  const r = await post('/api/switch', { uid: id }); if (r.error) return toast(r.error);
+  if (location.search) history.replaceState(null, '', location.pathname);
+  location.hash = ''; lastRoute = ''; S = null; STAFF = null; FOCUS = null; $('acctMenu').classList.add('hide'); boot();
+}
+function addProfile() {
+  $('acctMenu').classList.add('hide');
+  dialog(`<h2>Add another profile</h2><p class="lead">Sign in once. After that you can switch to this profile with one click from the menu.</p>
+    <label class="field"><span>Username</span><input name="username" autocomplete="off" required></label>
+    <label class="field"><span>Password</span><input name="password" type="password" autocomplete="off" required></label><div class="err" id="dErr"></div>
+    <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">Sign in and switch</button></div>`,
+  async (f) => { const r = await post('/api/login', { username: f.get('username'), password: f.get('password') }); if (r.error) return r.error; location.hash = ''; lastRoute = ''; S = null; STAFF = null; FOCUS = null; setTimeout(boot); });
 }
 async function login() { $('lerr').textContent = ''; const r = await post('/api/login', { username: $('lu').value, password: $('lp').value }); if (r.error) $('lerr').textContent = r.error; else { $('lp').value = ''; boot(); } }
 async function setup() { $('serr').textContent = ''; const r = await post('/api/setup', { username: $('su').value, full_name: $('sn').value, password: $('sp').value }); if (r.error) $('serr').textContent = r.error; else boot(); }
@@ -289,13 +319,15 @@ function nav() {
   const active = adm ? (cur === 'setup' ? 'setup/' + (parts()[1] || 'golive') : ADMIN_ACTIVE[cur] ?? cur) : (ACTIVE[cur] ?? cur);
   const staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
   const list = adm ? ADMIN_NAV : MON_NAV.filter((x) => allowed(x[3]) && (x[0] !== 'staff' || staffRelevant()));
-  let h = list.map(([k, label, icon]) => {
-    const b = (k === 'live' || k === 'response') && n && k === (adm ? 'response' : 'live') ? n : k === 'staff' && staffBad ? staffBad : 0;
-    return `<a href="#${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''}>${ic(icon)}${label}${b ? `<span class="badge">${b}</span>` : ''}</a>`;
+  let h = `<div class="sec">${adm ? 'Administration' : 'Monitoring'}</div>` + list.map(([k, label, icon]) => {
+    const b = (k === (adm ? 'response' : 'live')) && n ? n : k === 'staff' && staffBad ? staffBad : 0;
+    return `<a href="#${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''} title="${label}">${ic(icon)}<span class="l">${label}</span>${b ? `<span class="badge">${b}</span>` : ''}</a>`;
   }).join('');
-  document.documentElement.classList.toggle('ops', !adm);
-  if (isAdmin()) h += adm ? `<a href="#live" onclick="setView('monitor');return false" class="swv">${ic('live')}Live view${n ? `<span class="badge">${n}</span>` : ''}</a>` : `<a href="#setup/golive" onclick="setView('admin');return false" class="swv">${ic('gear')}Admin</a>`;
   if ($('nav').innerHTML !== h) $('nav').innerHTML = h;
+  const ws = isAdmin() ? `<div class="ws" role="group" aria-label="Workspace"><button class="${adm ? 'on' : ''}" onclick="setView('admin')" title="Admin">${ic('gear')}<span class="l">Admin</span></button><button class="${adm ? '' : 'on'}" onclick="setView('monitor')" title="Live monitoring">${ic('live')}<span class="l">Live</span>${n && adm ? `<span class="badge">${n}</span>` : ''}</button></div>` : '';
+  if ($('wsSwitch').innerHTML !== ws) $('wsSwitch').innerHTML = ws;
+  const me = `${avatar(ME.full_name)}<span class="tx grow"><span class="nm ellip">${esc(ME.full_name)}</span><span class="rl ellip">${esc(ME.role_label || ROLES[ME.role] || '')}</span></span><svg class="ud" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>`;
+  if ($('meBtn').innerHTML !== me) $('meBtn').innerHTML = me;
   document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
 }
 async function route() {

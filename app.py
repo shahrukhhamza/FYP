@@ -1417,8 +1417,39 @@ def health(u=Depends(need("view"))):
 def public(u): return {**u, "role_label": ROLES[u["role"]]["label"], "perms": sorted(ROLES[u["role"]]["perms"])}
 
 
-def start_session(resp: Response, u):
-    resp.set_cookie("cg_session", auth.token(u["id"]), httponly=True, samesite="strict", max_age=8 * 3600)
+def ring_of(request):
+    """Accounts already signed in on this device (like a phone's account switcher): uid -> session token."""
+    out = {}
+    for t in (request.cookies.get("cg_ring", "") if request else "").split():
+        u = auth.user_from_token(t)
+        if u: out[u["id"]] = t
+    return out
+
+
+def start_session(resp: Response, u, request=None):
+    tok = auth.token(u["id"]); ring = ring_of(request); ring[u["id"]] = tok
+    resp.set_cookie("cg_session", tok, httponly=True, samesite="strict", max_age=8 * 3600)
+    resp.set_cookie("cg_ring", " ".join(list(ring.values())[-5:]), httponly=True, samesite="strict", max_age=8 * 3600)
+
+
+@app.get("/api/accounts")
+def accounts(request: Request):
+    cur = auth.user_from_token(request.cookies.get("cg_session", ""))
+    out = []
+    for uid, t in ring_of(request).items():
+        u = auth.user_from_token(t)
+        out.append({"id": u["id"], "full_name": u["full_name"], "username": u["username"], "role": u["role"],
+                    "role_label": ROLES[u["role"]]["label"], "current": bool(cur and cur["id"] == u["id"])})
+    return out
+
+
+@app.post("/api/switch")
+def switch_account(request: Request, uid: int = Form(0)):
+    """One tap to another account that already signed in on this device. Anyone else needs their password."""
+    tok = ring_of(request).get(uid)
+    if not tok: return JSONResponse({"error": "That account is not signed in on this device. Sign in with its password."}, 403)
+    u = auth.user_from_token(tok); vault.add("account", {"action": "switched account", "user": u["username"]})
+    r = JSONResponse({"ok": True, "role": u["role"]}); r.set_cookie("cg_session", tok, httponly=True, samesite="strict", max_age=8 * 3600); return r
 
 
 @app.get("/api/me")
@@ -1431,29 +1462,33 @@ def me(request: Request):
 
 
 @app.post("/api/setup")
-def setup(response: Response, username: str = Form(""), full_name: str = Form(""), password: str = Form("")):
+def setup(request: Request, response: Response, username: str = Form(""), full_name: str = Form(""), password: str = Form("")):
     if auth.count() > 0: raise HTTPException(403, "Already set up")
     u, err = auth.create(username, full_name, "admin", password)
     if err: return JSONResponse({"error": err}, 400)
     vault.add("account", {"action": "first administrator created", "user": u["username"]})
-    r = JSONResponse({"ok": True}); start_session(r, u); return r
+    r = JSONResponse({"ok": True}); start_session(r, u, request); return r
 
 
 @app.post("/api/login")
-def login(username: str = Form(""), password: str = Form("")):
+def login(request: Request, username: str = Form(""), password: str = Form("")):
     u, err = auth.login(username, password)
     if err:
         vault.add("account", {"action": "failed login", "user": username.strip().lower()[:32]})
         return JSONResponse({"error": err}, 401)
     vault.add("account", {"action": "login", "user": u["username"], "role": u["role"]})
-    r = JSONResponse({"ok": True}); start_session(r, u); return r
+    r = JSONResponse({"ok": True}); start_session(r, u, request); return r
 
 
 @app.post("/api/logout")
 def logout(request: Request):
     u = auth.user_from_token(request.cookies.get("cg_session", ""))
     if u: vault.add("account", {"action": "logout", "user": u["username"]})
-    r = JSONResponse({"ok": True}); r.delete_cookie("cg_session"); return r
+    ring = ring_of(request); ring.pop(u["id"] if u else None, None)
+    r = JSONResponse({"ok": True}); r.delete_cookie("cg_session")
+    if ring: r.set_cookie("cg_ring", " ".join(ring.values()), httponly=True, samesite="strict", max_age=8 * 3600)
+    else: r.delete_cookie("cg_ring")
+    return r
 
 
 @app.post("/api/password")
