@@ -34,6 +34,32 @@ verifier = Verifier()
 weapon = WeaponPlugin()
 cams, events = {}, deque(maxlen=300)
 ANALYSE_FPS = 5.0
+# Real CCTV: ask ffmpeg for RTSP over TCP (no broken frames on Wi-Fi) and give up on a dead camera after 5 s.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;5000000")
+
+
+class Grabber:
+    """Reads a live stream on its own thread and keeps only the newest frame. Without this, a slow analysis step lets the
+    camera's buffer fill up, the picture runs seconds behind, and the time check wrongly calls it a delayed recording."""
+    def __init__(self, cap):
+        self.cap = cap; self.frame = None; self.seq = 0; self.sent = 0; self.alive = True; self.ok = True
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while self.alive:
+            ok, fr = self.cap.read()
+            if not ok: self.ok = False; time.sleep(0.05); continue
+            self.ok = True; self.frame = fr; self.seq += 1
+
+    def read(self):
+        t0 = time.time()
+        while self.alive and self.seq == self.sent and time.time() - t0 < 1.0: time.sleep(0.005)
+        if self.seq == self.sent: return False, None
+        self.sent = self.seq; return True, self.frame
+
+    def get(self, k): return self.cap.get(k)
+    def set(self, k, v): return self.cap.set(k, v)
+    def release(self): self.alive = False; time.sleep(0.05); self.cap.release()
 PRE_S, POST_S = 5.0, 5.0                       # incident clip: seconds before and after
 io_lock = threading.Lock()
 
@@ -212,7 +238,11 @@ class Cam:
 
     def open(self):
         src = int(self.source) if str(self.source).isdigit() else self.source
-        return cv2.VideoCapture(src)
+        cap = cv2.VideoCapture(src)
+        if self.is_file: return cap
+        try: cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except Exception: pass
+        return Grabber(cap)
 
     def run(self):
         cap = self.open(); fps = (cap.get(cv2.CAP_PROP_FPS) or 12) if self.is_file else 12
@@ -590,6 +620,96 @@ def del_camera(cid: str, u=Depends(need("cameras"))):
     if c: c.stop = True; save_cams(); event(c.name, "Camera removed")
     return {"ok": bool(c)}
 
+
+
+# ---------- onboarding: test a camera, check readiness, back up the setup ----------
+SOURCE_OK = ("rtsp://", "rtsps://", "http://", "https://", "rtmp://")
+
+
+def probe_source(src):
+    src = src.strip()
+    if not src: return {"ok": False, "error": "Type the camera address first."}
+    if not (src.isdigit() or src.lower().startswith(SOURCE_OK)):
+        return {"ok": False, "error": "The address should start with rtsp:// or http://, or be a number like 0 for a webcam."}
+    t0 = time.time()
+    cap = cv2.VideoCapture(int(src) if src.isdigit() else src)
+    try:
+        if not cap.isOpened():
+            host = src.split("@")[-1].split("/")[0] if "://" in src else "this device"
+            return {"ok": False, "error": f"Could not open the stream. Check that the camera is on, the laptop is on the same Wi-Fi or network as {host}, and the user name, password and path are right."}
+        fr = None
+        for _ in range(15):
+            ok, fr = cap.read()
+            if ok and fr is not None: break
+            time.sleep(0.2)
+        if fr is None: return {"ok": False, "error": "The camera answered but sent no picture. The path after the address is probably wrong for this brand."}
+        h, w = fr.shape[:2]; fps = cap.get(cv2.CAP_PROP_FPS) or 0
+        small = cv2.resize(fr, (480, int(480 * h / w))) if w > 480 else fr
+        jpg = base64.b64encode(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])[1].tobytes()).decode()
+        notes = []
+        if w < 640: notes.append("The picture is small. Detection works better at 1280x720 or more: raise the camera's resolution.")
+        if fps and fps < 5: notes.append("The camera sends very few frames per second.")
+        if w > 1920: notes.append("This is a very large picture. If the laptop feels slow, switch the camera to a lower stream (substream, 720p).")
+        return {"ok": True, "width": w, "height": h, "fps": round(fps, 1), "seconds": round(time.time() - t0, 1), "snapshot": "data:image/jpeg;base64," + jpg, "notes": notes}
+    finally:
+        cap.release()
+
+
+@app.post("/api/camera/test")
+def test_camera(source: str = Form(""), u=Depends(need("cameras"))):
+    """Try a camera address before adding it: shows one picture, the size and any problem in plain words."""
+    return probe_source(source)
+
+
+@app.get("/api/readiness")
+def readiness(u=Depends(need("view"))):
+    """A go-live checklist: what is ready and what is still missing, each with where to fix it."""
+    s = settings(); cl = list(cams.values()); scene = [c for c in cl if c.role == "scene" and not c.is_file]; desk = [c for c in cl if c.role == "desk"]
+    gs = guards()
+    def item(key, title, ok, detail, fix="", level="need"): return {"key": key, "title": title, "ok": bool(ok), "detail": detail, "fix": fix, "level": level}
+    live_ok = [c for c in cl if c.status.get("state") not in ("offline", "connecting")]
+    zoned = [c for c in scene if c.zones or c.lines]
+    out = [
+        item("profile", "Site type is set to Hostel" if s["profile"] == "hostel" else f"Site type is {PROFILES.get(s['profile'], {}).get('label', s['profile'])}", s["profile"] == "hostel" or s["profile"] != "control_room", "The site type sets the starting limits for loitering and bags." , "#setup/site", "want"),
+        item("cams", f"{len(live_ok)} of {len(cl)} cameras are working", cl and len(live_ok) == len(cl), "Add each real camera and press Test connection first." if not cl else "Cameras that are offline raise a camera alert.", "#setup/cameras"),
+        item("real", "At least one real (not uploaded) camera", scene or [c for c in desk if not c.is_file], "Recorded clips are only for testing.", "#setup/cameras", "want"),
+        item("zones", f"Zones drawn on {len(zoned)} of {len(scene)} real scene cameras", bool(scene) and len(zoned) == len(scene), "Draw restricted areas, the gate line and the after-hours area on each camera.", "#setup/cameras"),
+        item("keys", "Key areas marked for tamper detection", any(c.key_areas for c in cl), "Mark the parts of the view that must never be covered.", "#setup/cameras", "want"),
+        item("desk", "A desk camera for Staff Watch", desk, "Point one camera at the operator's desk.", "#setup/cameras", "want"),
+        item("guards", f"{len(gs)} guards added", gs, "Guards are who the system dispatches.", "#setup/people"),
+        item("cover", "Every camera is covered by a guard", cl and all(any(c.name in (g.get('cams') or []) for g in gs) for c in scene), "Alerts go only to guards who cover the camera.", "#setup/people"),
+        item("phones", "Every guard can sign in on a phone", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
+        item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/alerts", "want"),
+        item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
+        item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
+        item("models", "AI models are loaded", os.path.isfile(f"{BASE}/weights/weapon.pt"), "The weapon model file is in the weights folder.", "", "want"),
+    ]
+    need_left = [i for i in out if not i["ok"] and i["level"] == "need"]
+    return {"items": out, "ready": not need_left, "missing": len(need_left), "done": sum(1 for i in out if i["ok"]), "total": len(out)}
+
+
+@app.get("/api/config/export")
+def config_export(u=Depends(need("settings"))):
+    """Everything that makes this site this site (cameras, zones, guards, limits) in one file. No video, no passwords."""
+    s = settings()
+    return JSONResponse({"kind": "camguard-setup", "version": 1, "exported": time.time(), "site": {k: v for k, v in s.items() if k not in ("token", "chat")},
+                         "cameras": [c.cfg() for c in cams.values() if not c.is_file], "guards": guards()},
+                        headers={"Content-Disposition": 'attachment; filename="camguard-setup.json"'})
+
+
+@app.post("/api/config/import")
+async def config_import(request: Request, u=Depends(need("settings"))):
+    j = await request.json()
+    if j.get("kind") != "camguard-setup": return JSONResponse({"error": "This is not a CamGuard setup file."}, 400)
+    s = settings(); add = {k: v for k, v in (j.get("site") or {}).items() if k in ("site", "profile", "duty_phone", "staff", "scene", "auto_dispatch")}
+    s.update(add); jsave(SET_PATH, s)
+    n = 0
+    for cj in j.get("cameras") or []:
+        if any(str(c.source) == str(cj.get("source")) for c in cams.values()): continue
+        c = Cam(str(cj.get("name") or f"Camera {len(cams) + 1}")[:60], str(cj["source"]), None, cj); cams[c.id] = c; n += 1
+    if isinstance(j.get("guards"), list) and j["guards"]: jsave(GUARDS_PATH, [g for g in j["guards"] if isinstance(g, dict) and g.get("name")])
+    save_cams(); vault.add("config", {"action": "setup imported", "cameras_added": n, "by": u["username"]})
+    return {"ok": True, "cameras_added": n}
 
 @app.get("/stream/{cid}")
 def stream(cid: str, u=Depends(need("view"))):

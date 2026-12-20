@@ -1,0 +1,7 @@
+clip,event,start_s,end_s,role,zones
+gate_climb_1.mp4,climb,12,20,scene,
+corridor_night_1.mp4,loiter,5,70,scene,
+gate_tailgate_1.mp4,entry,8,14,scene,gate_zones.json
+desk_sleep_1.mp4,asleep,10,60,desk,
+desk_phone_1.mp4,phone,8,50,desk,
+corridor_normal_1.mp4,none,,,scene,

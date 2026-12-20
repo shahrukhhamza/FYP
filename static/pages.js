@@ -32,7 +32,11 @@ function addCamera(role) {
     <div class="checks" style="margin-bottom:14px"><label><input type="radio" name="role" value="scene" ${role !== 'desk' ? 'checked' : ''} onchange="$('opF').classList.add('hide')">Scene camera</label><label><input type="radio" name="role" value="desk" ${role === 'desk' ? 'checked' : ''} onchange="$('opF').classList.remove('hide')">Desk camera (Staff Watch)</label></div>
     <label class="field"><span>Name</span><input name="name" placeholder="Hostel main gate" required></label>
     <label class="field ${role === 'desk' ? '' : 'hide'}" id="opF"><span>Operator at this desk</span><input name="operator" list="opsL" placeholder="Name of the person on this desk"><datalist id="opsL">${ops}</datalist><span class="hint">Their screen shows the nudge when Staff Watch sees them asleep, away or on the phone.</span></label>
-    <label class="field"><span>Video source</span><input name="source" placeholder="rtsp://user:pass@192.168.1.20/stream, or 0 for a webcam"><span class="hint">Leave empty if you upload a clip below.</span></label>
+    <div class="pair"><label class="field"><span>Camera brand (fills in the address)</span><select id="brand" onchange="fillBrand()"><option value="">Other / I have the full address</option>${Object.entries(BRANDS).map(([k, b]) => `<option value="${k}">${esc(b[0])}</option>`).join('')}</select></label>
+      <label class="field"><span>Camera IP address</span><input id="bIp" placeholder="192.168.1.20" oninput="fillBrand()"></label></div>
+    <div class="pair"><label class="field"><span>Camera user name</span><input id="bUser" placeholder="admin" oninput="fillBrand()"></label><label class="field"><span>Camera password</span><input id="bPw" type="password" autocomplete="off" oninput="fillBrand()"></label></div>
+    <label class="field"><span>Video source</span><input name="source" id="srcIn" placeholder="rtsp://user:pass@192.168.1.20/stream, or 0 for a webcam"><span class="hint">Leave empty if you upload a clip below.</span></label>
+    <div class="row-flex" style="margin:-4px 0 12px"><button type="button" class="btn small" onclick="testCam()">Test connection</button><span class="small muted" id="tcMsg">Shows one picture from the camera before you add it.</span></div><div id="tcOut"></div>
     <label class="field"><span>Or upload a recorded clip</span><input name="file" type="file" accept="video/*"></label>
     <div class="err" id="dErr"></div>
     <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">Add camera</button></div>`,
@@ -42,6 +46,23 @@ function addCamera(role) {
     if (r.error) return r.error; toast('Camera added. It is learning the normal view.'); await refreshState(); rerender();
   });
   if (!window.PEOPLE) api('/api/people').then((p) => { window.PEOPLE = Array.isArray(p) ? p : []; });
+}
+const BRANDS = {
+  hik: ['Hikvision', 'rtsp://{u}:{p}@{ip}:554/Streaming/Channels/101'], hik2: ['Hikvision (low quality stream, lighter)', 'rtsp://{u}:{p}@{ip}:554/Streaming/Channels/102'],
+  dahua: ['Dahua / Amcrest', 'rtsp://{u}:{p}@{ip}:554/cam/realmonitor?channel=1&subtype=0'], dahua2: ['Dahua (low quality stream, lighter)', 'rtsp://{u}:{p}@{ip}:554/cam/realmonitor?channel=1&subtype=1'],
+  cpplus: ['CP Plus', 'rtsp://{u}:{p}@{ip}:554/cam/realmonitor?channel=1&subtype=0'], tapo: ['TP-Link Tapo', 'rtsp://{u}:{p}@{ip}:554/stream1'],
+  reolink: ['Reolink', 'rtsp://{u}:{p}@{ip}:554/h264Preview_01_main'], uniview: ['Uniview', 'rtsp://{u}:{p}@{ip}:554/unicast/c1/s0/live'],
+  nvrhik: ['Hikvision recorder, camera 2', 'rtsp://{u}:{p}@{ip}:554/Streaming/Channels/201'], phone: ['Phone app (IP Webcam)', 'http://{ip}:8080/video'], webcam: ['Laptop webcam', '0'],
+};
+function fillBrand() {
+  const b = BRANDS[$('brand').value]; if (!b) return;
+  $('srcIn').value = b[1].replace('{u}', encodeURIComponent($('bUser').value || 'admin')).replace('{p}', encodeURIComponent($('bPw').value || '')).replace('{ip}', $('bIp').value.trim() || '192.168.1.20');
+}
+async function testCam() {
+  const src = $('srcIn').value.trim(); if (!src) return toast('Type or choose the camera address first');
+  $('tcMsg').textContent = 'Connecting... this can take up to 10 seconds'; $('tcOut').innerHTML = '';
+  const r = await post('/api/camera/test', { source: src }); $('tcMsg').textContent = '';
+  $('tcOut').innerHTML = r.ok ? `<div class="card pad" style="margin-bottom:12px"><img src="${r.snapshot}" alt="Picture from the camera" style="width:100%;border-radius:8px"><p class="small" style="margin-top:8px"><b>Works.</b> ${r.width}x${r.height}${r.fps ? `, ${r.fps} frames per second` : ''}.</p>${(r.notes || []).map((n) => `<p class="small muted">${esc(n)}</p>`).join('')}</div>` : `<div class="err" style="display:block;margin-bottom:12px">${esc(r.error || 'Could not connect')}</div>`;
 }
 function removeCamera(id) {
   const c = camById(id);
@@ -253,18 +274,34 @@ PAGES.response = function () {
 /* ---------- Setup (UI4) ---------- */
 let SITE = null, USERS = null;
 ONROUTE.setup = async (tab) => {
-  SITE = null; USERS = null;
+  SITE = null; USERS = null; READY = null;
   const [s, u] = await Promise.all([api('/api/site'), can('users') ? api('/api/users') : Promise.resolve([])]);
   SITE = s; USERS = Array.isArray(u) ? u : []; rerender();
 };
-const SETUP_TABS = [['site', 'Site', 'view'], ['cameras', 'Cameras and zones', 'view'], ['people', 'Guards', 'view'], ['accounts', 'Accounts', 'users'], ['alerts', 'Alert delivery', 'settings'], ['roles', 'Roles', 'view']];
+const SETUP_TABS = [['golive', 'Go-live check', 'view'], ['site', 'Site', 'view'], ['cameras', 'Cameras and zones', 'view'], ['people', 'Guards', 'view'], ['accounts', 'Accounts', 'users'], ['alerts', 'Alert delivery', 'settings'], ['roles', 'Roles', 'view']];
 PAGES.setup = function (tab) {
-  const tabs = SETUP_TABS.filter((t) => can(t[2])); tab = tabs.find((t) => t[0] === tab) ? tab : 'site';
+  const tabs = SETUP_TABS.filter((t) => can(t[2])); tab = tabs.find((t) => t[0] === tab) ? tab : 'golive';
   let h = `<div class="top"><div><h1>Setup</h1><div class="sub">The site, its cameras and zones, the people on duty, and who can sign in.</div></div><div class="acts">${tab === 'cameras' && can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : tab === 'people' && can('users') ? `<button class="btn primary" onclick="editGuard()">${ic('plus')}Add guard</button>` : tab === 'accounts' ? `<button class="btn primary" onclick="addAccount()">${ic('plus')}Add account</button>` : ''}</div></div>`;
   h += `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#setup/${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
   if (!SITE) return h + '<div class="skeleton" style="height:260px"></div>';
-  return h + ({ site: setupSite, cameras: setupCams, people: setupPeople, accounts: setupAccounts, alerts: setupAlerts, roles: setupRoles }[tab])();
+  return h + ({ golive: setupGolive, site: setupSite, cameras: setupCams, people: setupPeople, accounts: setupAccounts, alerts: setupAlerts, roles: setupRoles }[tab])();
 };
+let READY = null;
+function setupGolive() {
+  if (!READY) { api('/api/readiness').then((r) => { READY = r; rerender(); }); return '<div class="skeleton" style="height:260px"></div>'; }
+  const r = READY, pct = Math.round(100 * r.done / r.total);
+  return `<div class="split"><div class="card pad"><div class="row-flex" style="margin-bottom:6px"><h2 style="font-size:17px;font-weight:800;flex:1">${r.ready ? 'Ready to go live' : `${r.missing} thing${r.missing === 1 ? '' : 's'} left before going live`}</h2><span class="chip ${r.ready ? 'ok' : 'warn'}">${r.done} of ${r.total} done</span></div>
+    <div class="pmeter" style="margin-bottom:10px"><i style="width:${pct}%;background:var(--ok,#1a9a5b)"></i></div><div class="list" style="border:1px solid var(--line);border-radius:10px">${r.items.map((i) => `<${i.fix ? `a href="${i.fix}"` : 'div'} class="item">${ic(i.ok ? 'check' : 'alert')}<span class="grow"><span class="t">${esc(i.title)}</span><br><span class="s">${i.ok ? (i.level === 'want' ? 'Good' : 'Done') : esc(i.detail) + (i.level === 'want' ? ' (recommended)' : '')}</span></span>${i.ok ? '' : `<span class="chip ${i.level === 'want' ? '' : 'warn'}">${i.level === 'want' ? 'Recommended' : 'Needed'}</span>`}</${i.fix ? 'a' : 'div'}>`).join('')}</div>
+    <div class="row-flex" style="margin-top:12px"><button class="btn small" onclick="READY=null;rerender()">Check again</button></div></div>
+    <div class="side"><div class="card pad"><div class="section-t">Move or back up this setup</div><p class="small muted" style="margin-bottom:10px">One file holds the cameras, zones, guards and limits. It has no video and no passwords. Use it to set up a second laptop or to restore after a problem.</p>
+      <div class="row-flex" style="gap:8px;flex-wrap:wrap">${can('settings') ? `<a class="btn small" href="/api/config/export" download>Download setup</a><label class="btn small" style="cursor:pointer">Restore from file<input type="file" accept=".json" class="hide" onchange="importSetup(this.files[0])"></label>` : ''}</div></div>
+      <div class="card pad" style="margin-top:12px"><div class="section-t">On the day the cameras arrive</div><ol class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.9"><li>Setup, Cameras and zones, Add camera.</li><li>Pick the brand, type the camera IP, user name and password.</li><li>Press Test connection and check the picture.</li><li>Add it, then Edit zones: draw the gate line, restricted and after-hours areas.</li><li>Add the guards, then come back here until everything is ticked.</li></ol></div></div></div>`;
+}
+async function importSetup(file) {
+  if (!file) return; let j; try { j = JSON.parse(await file.text()); } catch (e) { return toast('That file could not be read'); }
+  const r = await postJSON('/api/config/import', j); if (r.error) return toast(r.error);
+  toast(`Setup restored. ${r.cameras_added} camera${r.cameras_added === 1 ? '' : 's'} added.`); SITE = null; READY = null; await refreshState(); location.reload();
+}
 function setupSite() {
   const s = SITE, ed = can('settings') ? '' : 'disabled';
   const num = (grp, k, label) => `<label class="field"><span>${label}</span><input type="number" min="1" ${ed} value="${s[grp][k]}" data-g="${grp}" data-k="${k}"></label>`;

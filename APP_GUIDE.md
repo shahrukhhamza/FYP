@@ -104,3 +104,19 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 - Accounts are local to this machine. There is no email reset: an administrator resets passwords.
 - Weapon detections need a human to confirm; the model is weaker on our toy gun than on public gun images.
 - Faces in snapshots and clips are blurred by default. Desk cameras are used only for attention checks.
+
+## When the real cameras arrive
+
+1. **Setup, Cameras and zones, Add camera.** Pick the brand, type the camera IP, user name and password, press **Test connection**. You see one picture and any problem in plain words. Use the camera's lower-quality stream (substream, 720p) if the laptop is slow.
+2. **Edit zones** for each camera: gate line, restricted areas, after-hours areas, key areas for tamper detection.
+3. Add one desk camera for Staff Watch, and the guards with their phone accounts.
+4. **Setup, Go-live check** lists what is still missing, with a link to fix each item.
+5. **Download setup** saves cameras, zones, guards and limits in one file (no video, no passwords) to restore on another laptop.
+
+### Scoring real clips
+
+Put clips and a `labels.csv` in a folder (see `tools/labels.example.csv`) and run, with the app running:
+
+    python tools/score_clips.py clips/labels.csv --user sara --password "..."
+
+It replays each clip through the real pipeline and writes `score_report.md`: events caught, missed and false alarms, with recall and precision per type. This is the table for the report and the panel.
