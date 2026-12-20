@@ -281,8 +281,10 @@ ONROUTE.setup = async (tab) => {
 const SETUP_TABS = [['golive', 'Get started', 'view'], ['cameras', 'Cameras', 'view'], ['people', 'People', 'view'], ['site', 'Site and alerts', 'view'], ['advanced', 'More', 'view']];
 PAGES.setup = function (tab) {
   const tabs = SETUP_TABS.filter((t) => can(t[2])); tab = tabs.find((t) => t[0] === tab) ? tab : 'golive';
-  let h = `<div class="top"><div><h1>Setup</h1><div class="sub">Follow the tabs from left to right the first time. Everything you need to start is under Get started.</div></div><div class="acts">${tab === 'cameras' && can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : tab === 'people' && can('users') ? `<button class="btn" onclick="addAccount()">${ic('plus')}Add sign-in account</button><button class="btn primary" onclick="editGuard()">${ic('plus')}Add guard</button>` : ''}</div></div>`;
-  h += `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#setup/${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
+  const adminV = viewMode() === 'admin';
+  const TT = { golive: ['Overview', 'Check this list until everything is ticked. Then the system is ready to protect your place.'], cameras: ['Cameras', 'Add each camera, then draw its zones so the system knows what to watch for.'], people: [solo() ? 'Your guard' : 'People', solo() ? 'The guard who gets every alert on their phone.' : 'The guards who respond, which cameras they cover, and who can sign in.'], site: ['Settings', 'Your place, how alerts are sent, and Telegram.'], advanced: ['More', 'Extra tools and reports.'] }[tab] || ['Setup', ''];
+  let h = `<div class="top"><div><h1>${adminV ? TT[0] : 'Setup'}</h1><div class="sub">${adminV ? TT[1] : 'Cameras, people and site settings.'}</div></div><div class="acts">${tab === 'golive' && isAdmin() ? `<button class="btn primary" onclick="setView('monitor')">${ic('live')}Open live monitoring</button>` : tab === 'cameras' && can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : tab === 'people' && can('users') ? `<button class="btn" onclick="addAccount()">${ic('plus')}Add sign-in account</button><button class="btn primary" onclick="editGuard()">${ic('plus')}Add guard</button>` : ''}</div></div>`;
+  if (!adminV) h += `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#setup/${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
   if (!SITE) return h + '<div class="skeleton" style="height:260px"></div>';
   return h + ({ golive: setupGolive, cameras: setupCams, people: setupPeopleAll, site: setupSiteAll, advanced: setupMore }[tab])();
 };
@@ -304,15 +306,15 @@ async function importSetup(file) {
 }
 const sec = (t, sub) => `<div style="margin:26px 0 10px"><h2 style="font-size:17px;font-weight:800">${t}</h2>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
 function setupPeopleAll() {
-  return sec('Guards', 'The people who get sent when something happens. Each guard covers some cameras.').replace('margin:26px 0 10px', 'margin:4px 0 10px') + setupPeople() +
+  return sec(solo() ? 'Guard' : 'Guards', solo() ? 'Every alert goes to this guard.' : 'The people who get sent when something happens. Each guard covers some cameras.').replace('margin:26px 0 10px', 'margin:4px 0 10px') + setupPeople() +
     (can('users') ? sec('Sign-in accounts', 'Who can open this app. Give each guard an account so they can use the phone app.') + setupAccounts() : '');
 }
 function setupSiteAll() {
   return setupSite() + (can('settings') ? sec('Alerts to a phone (Telegram)', 'Optional. Real alerts also reach a Telegram group.') + setupAlerts() : '');
 }
 function setupMore() {
-  const t = [['health', 'pulse', 'Camera health', 'Uptime and lens condition of each camera over the last week.'], ['playbooks', 'flow', 'Playbooks', 'Who is alerted, in what order, when each kind of alert is raised.'], ['sim', 'lab', 'Simulator and drills', 'Practise: run a fake alert and watch the guard respond.'], ['check', 'scan', 'Check a photo or video', 'Find out if a file was edited or faked.']].filter((x) => x[0] !== 'check' || can('check'));
-  return `<div class="cols" style="--min:260px">${t.map(([k, i, n, d]) => `<a class="card pad" href="#${k}" style="display:block"><div class="row-flex" style="margin-bottom:6px">${ic(i)}<b>${n}</b></div><div class="small muted">${d}</div></a>`).join('')}</div>${sec('What each role can do')}${setupRoles()}`;
+  const t = [['staff', 'desk', 'Staff Watch', 'See whether the control-room operators are awake and at their desks.', staffRelevant()], ['cases', 'folder', 'Cases and evidence', 'Confirmed incidents, saved clips and the tamper-proof log.', can('audit')], ['health', 'pulse', 'Camera health', 'Uptime and lens condition of each camera over the last week.', true], ['playbooks', 'flow', 'Playbooks', 'Who is alerted, in what order, for each kind of alert.', !solo()], ['sim', 'lab', 'Practice drills', 'Run a fake alert and watch the guard respond.', true], ['check', 'scan', 'Check a photo or video', 'Find out if a file was edited or faked.', can('check')]].filter((x) => x[4]);
+  return `<div class="cols" style="--min:260px">${t.map(([k, i, n, d]) => `<a class="card pad" href="#${k}" style="display:block"><div class="row-flex" style="margin-bottom:6px">${ic(i)}<b>${n}</b></div><div class="small muted">${d}</div></a>`).join('')}</div>${solo() ? '' : sec('What each role can do') + setupRoles()}`;
 }
 function setupSite() {
   const s = SITE, ed = can('settings') ? '' : 'disabled';
@@ -345,7 +347,7 @@ function setupPeople() {
 }
 function setupAccounts() {
   if (!USERS) return '<div class="skeleton" style="height:200px"></div>';
-  const opts = (r) => Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === r ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const opts = (r) => Object.entries(ROLES).filter(([k]) => !solo() || k === 'admin' || k === 'guard' || k === r).map(([k, v]) => `<option value="${k}" ${k === r ? 'selected' : ''}>${esc(v)}</option>`).join('');
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead><tbody>
     ${USERS.map((u) => `<tr><td><div class="row-flex">${avatar(u.full_name)}<span><b>${esc(u.full_name)}</b><br><span class="small muted">${esc(u.username)}${u.id === ME.id ? ' · you' : ''}</span></span></div></td>
       <td><select aria-label="Role of ${esc(u.full_name)}" onchange="setUser(${u.id},{role:this.value})">${opts(u.role)}</select></td><td class="muted small">${u.last_login ? ago(u.last_login) : 'Never'}</td>
@@ -366,7 +368,7 @@ function setupRoles() {
 async function reloadUsers() { USERS = await api('/api/users'); if (!Array.isArray(USERS)) USERS = []; rerender(); }
 async function setUser(id, o) { const r = await post('/api/users/' + id, o); toast(r.error || 'Saved'); reloadUsers(); }
 function addAccount() {
-  const opts = Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === 'operator' ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const opts = Object.entries(ROLES).filter(([k]) => !solo() || k === 'admin' || k === 'guard').map(([k, v]) => `<option value="${k}" ${k === (solo() ? 'guard' : 'operator') ? 'selected' : ''}>${esc(v)}</option>`).join('');
   dialog(`<h2>Add an account</h2><p class="lead">They sign in with this username and change the password afterwards.</p>
     <label class="field"><span>Full name</span><input name="full_name" required></label>
     <div class="pair"><label class="field"><span>Username</span><input name="username" id="au" oninput="meter('ap','am','arl','au')" required></label><label class="field"><span>Role</span><select name="role">${opts}</select></label></div>
@@ -518,4 +520,4 @@ async function changePw() { const r = await post('/api/password', { old: $('op')
 boot();
 
 /* Health, Playbooks and Simulator live under Setup > More: give them a way back. */
-['health', 'playbooks', 'sim', 'check'].forEach((k) => { const f = PAGES[k]; if (f) PAGES[k] = (...a) => crumb('#setup/more'.replace('more', 'advanced'), 'Setup') + f(...a); });
+['health', 'playbooks', 'sim', 'check', 'staff', 'cases'].forEach((k) => { const f = PAGES[k]; if (f) PAGES[k] = (...a) => (viewMode() === 'admin' ? crumb('#setup/advanced', 'Back') : '') + f(...a); });

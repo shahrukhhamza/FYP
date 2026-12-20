@@ -127,6 +127,7 @@ def settings():
     s.setdefault("token", ""); s.setdefault("chat", ""); s.setdefault("profile", "control_room")
     s.setdefault("site", "Main control room"); s.setdefault("duty_phone", "")
     s.setdefault("staff", {}); s.setdefault("scene", {}); s.setdefault("auto_dispatch", True)
+    s.setdefault("mode", "team"); s.setdefault("onboarded", False)
     return s
 
 
@@ -676,8 +677,8 @@ def readiness(u=Depends(need("view"))):
         item("zones", f"Zones drawn on {len(zoned)} of {len(scene)} real scene cameras", bool(scene) and len(zoned) == len(scene), "Draw restricted areas, the gate line and the after-hours area on each camera.", "#setup/cameras"),
         item("keys", "Key areas marked for tamper detection", any(c.key_areas for c in cl), "Mark the parts of the view that must never be covered.", "#setup/cameras", "want"),
         item("desk", "A desk camera for Staff Watch", desk, "Point one camera at the operator's desk.", "#setup/cameras", "want"),
-        item("guards", f"{len(gs)} guards added", gs, "Guards are who the system dispatches.", "#setup/people"),
-        item("cover", "Every camera is covered by a guard", cl and all(any(c.name in (g.get('cams') or []) for g in gs) for c in scene), "Alerts go only to guards who cover the camera.", "#setup/people"),
+        item("guards", f"{len(gs)} guard{'' if len(gs) == 1 else 's'} added", gs, "Guards are who the system dispatches.", "#setup/people"),
+        item("cover", "Every camera is covered by a guard", cl and (s.get("mode") == "solo" and gs or all(any(c.name in (g.get('cams') or []) for g in gs) for c in scene)), "Alerts go only to guards who cover the camera.", "#setup/people"),
         item("phones", "Every guard can sign in on a phone", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
         item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/site", "want"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
@@ -701,7 +702,7 @@ def config_export(u=Depends(need("settings"))):
 async def config_import(request: Request, u=Depends(need("settings"))):
     j = await request.json()
     if j.get("kind") != "camguard-setup": return JSONResponse({"error": "This is not a CamGuard setup file."}, 400)
-    s = settings(); add = {k: v for k, v in (j.get("site") or {}).items() if k in ("site", "profile", "duty_phone", "staff", "scene", "auto_dispatch")}
+    s = settings(); add = {k: v for k, v in (j.get("site") or {}).items() if k in ("site", "profile", "duty_phone", "staff", "scene", "auto_dispatch", "mode", "onboarded")}
     s.update(add); jsave(SET_PATH, s)
     n = 0
     for cj in j.get("cameras") or []:
@@ -785,7 +786,7 @@ def state_for(u):
     return {"cams": [cam_json(c) for c in cams.values()], "events": list(events)[:60],
             "incidents": [inc_public(i) for i in inc[:200]],
             "telegram": bool(s["token"] and s["chat"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
-            "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""),
+            "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""), "mode": s["mode"],
             "models": {"pose": "yolov8n-pose" if not vision.MODEL_ERR.get("yolov8n-pose.pt") else "unavailable: " + vision.MODEL_ERR["yolov8n-pose.pt"]},
             "t": time.time()}
 
@@ -1344,13 +1345,15 @@ def test_tg(u=Depends(need("settings"))):
 def get_site(u=Depends(need("view"))):
     s = settings()
     return {"site": s["site"], "profile": s["profile"], "duty_phone": s["duty_phone"], "profiles": PROFILES,
-            "staff": profile_cfg("staff"), "scene": profile_cfg("scene"), "auto_dispatch": s.get("auto_dispatch", True)}
+            "staff": profile_cfg("staff"), "scene": profile_cfg("scene"), "auto_dispatch": s.get("auto_dispatch", True), "mode": s["mode"]}
 
 
 @app.post("/api/site")
 async def set_site(request: Request, u=Depends(need("settings"))):
     j = await request.json(); s = settings()
     if j.get("profile") in PROFILES: s["profile"] = j["profile"]
+    if j.get("mode") in ("solo", "team"): s["mode"] = j["mode"]
+    if j.get("onboarded"): s["onboarded"] = True
     for k in ("site", "duty_phone"):
         if k in j: s[k] = str(j[k]).strip()[:80]
     if "auto_dispatch" in j: s["auto_dispatch"] = bool(j["auto_dispatch"])
@@ -1392,7 +1395,9 @@ def start_session(resp: Response, u):
 @app.get("/api/me")
 def me(request: Request):
     u = auth.user_from_token(request.cookies.get("cg_session", ""))
+    s = settings()
     return {"setup": auth.count() == 0, "user": public(u) if u else None,
+            "onboarded": bool(s.get("onboarded") or cams or guards()), "mode": s["mode"],
             "roles": {k: v["label"] for k, v in ROLES.items()}}
 
 

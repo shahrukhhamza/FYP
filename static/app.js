@@ -160,6 +160,7 @@ async function boot() {
     $('meBtn').textContent = initials(ME.full_name); $('meBtn').title = ME.full_name;
     await Promise.all([refreshState(), refreshGuards(), refreshStaff()]);
     route(); startLive();
+    if (isAdmin() && !m.onboarded) onboard();
   } else {
     ME = null; $('shell').classList.add('hide'); $('auth').classList.remove('hide');
     $('loginBox').classList.toggle('hide', !!m.setup); $('setupBox').classList.toggle('hide', !m.setup);
@@ -168,6 +169,46 @@ async function boot() {
 }
 async function login() { $('lerr').textContent = ''; const r = await post('/api/login', { username: $('lu').value, password: $('lp').value }); if (r.error) $('lerr').textContent = r.error; else { $('lp').value = ''; boot(); } }
 async function setup() { $('serr').textContent = ''; const r = await post('/api/setup', { username: $('su').value, full_name: $('sn').value, password: $('sp').value }); if (r.error) $('serr').textContent = r.error; else boot(); }
+/* ---------- first-run questions: what the site is and how many guards, then the right screens load ---------- */
+const WZ = { step: 1, site: '', profile: 'hostel', mode: 'team' };
+function onboard() {
+  let w = $('wiz'); if (!w) { w = document.createElement('div'); w.id = 'wiz'; w.className = 'wiz'; document.body.appendChild(w); }
+  const P = { hostel: ['Hostel', 'Gates, corridors, boundary walls, night entry'], control_room: ['Control room', 'A monitoring centre with operators at desks'], safe_city: ['Safe City', 'Streets and public places'] };
+  const dots = `<div class="dots">${[1, 2, 3].map((i) => `<i class="${WZ.step >= i ? 'on' : ''}"></i>`).join('')}</div>`;
+  let body;
+  if (WZ.step === 1) body = `<h1>Welcome to CamGuard AI</h1><p class="lead">Three quick questions so we set it up the right way. You can change any answer later.</p>
+    <label class="field"><span>1. What is the name of this place?</span><input id="wzName" value="${esc(WZ.site)}" placeholder="Girls Hostel Block A"></label>
+    <div class="field"><span>2. What kind of place is it?</span><div class="opts">${Object.entries(P).map(([k, v]) => `<label><input type="radio" name="wzp" value="${k}" ${WZ.profile === k ? 'checked' : ''}><span><b>${v[0]}</b><br><span class="small muted">${v[1]}</span></span></label>`).join('')}</div></div>
+    <div class="foot"><button class="btn primary" onclick="wzNext()">Next</button></div>`;
+  else if (WZ.step === 2) body = `<h1>Who will respond to alerts?</h1><p class="lead">This decides which screens you see. Pick the closest one.</p>
+    <div class="opts" style="margin-bottom:14px"><label><input type="radio" name="wzm" value="solo" ${WZ.mode === 'solo' ? 'checked' : ''}><span><b>One guard</b><br><span class="small muted">A small place with a single guard and a few cameras. Simple screens: the alert goes straight to that guard.</span></span></label>
+    <label><input type="radio" name="wzm" value="team" ${WZ.mode === 'team' ? 'checked' : ''}><span><b>Several guards and shifts</b><br><span class="small muted">Many cameras, more than one guard, supervisors or control-room operators. Adds shifts, who covers which camera, and a back-up if a guard does not answer.</span></span></label></div>
+    <div class="foot"><button class="btn" onclick="WZ.step=1;onboard()">Back</button><button class="btn primary" onclick="wzNext()">Next</button></div>`;
+  else body = `<h1>${WZ.mode === 'solo' ? 'Add your guard' : 'Add your first guard'}</h1><p class="lead">The guard gets alerts on their phone. You can skip this and do it later in People.</p>
+    <div class="pair"><label class="field"><span>Guard name</span><input id="wgN" autocomplete="off"></label><label class="field"><span>Phone number</span><input id="wgP" placeholder="+92 300 1234567" autocomplete="off"></label></div>
+    <div class="pair"><label class="field"><span>Phone app user name</span><input id="wgU" autocomplete="off"></label><label class="field"><span>Phone app password</span><input id="wgW" type="password" autocomplete="new-password"><span class="hint">12 or more characters with upper and lower case, a number and a symbol.</span></label></div>
+    <div class="err" id="wzErr"></div>
+    <div class="foot"><button class="btn" onclick="WZ.step=2;onboard()">Back</button><button class="btn" onclick="wzFinish(false)">Skip for now</button><button class="btn primary" onclick="wzFinish(true)">Finish</button></div>`;
+  w.innerHTML = `<div class="box card pad">${dots}${body}</div>`;
+}
+function wzNext() {
+  if (WZ.step === 1) { WZ.site = $('wzName').value.trim(); WZ.profile = (document.querySelector('input[name=wzp]:checked') || {}).value || 'hostel'; if (!WZ.site) return toast('Please type a name for this place'); WZ.step = 2; }
+  else { WZ.mode = (document.querySelector('input[name=wzm]:checked') || {}).value || 'team'; WZ.step = 3; }
+  onboard();
+}
+async function wzFinish(withGuard) {
+  const err = (m) => { $('wzErr').textContent = m; };
+  if (withGuard) {
+    const name = $('wgN').value.trim(), user = $('wgU').value.trim(), pw = $('wgW').value;
+    if (!name) return err('Type the guard name, or press Skip for now.');
+    if (user || pw) {
+      const r = await post('/api/users', { full_name: name, username: user, role: 'guard', password: pw }); if (r.error) return err(r.error);
+    }
+    const g = await post('/api/guards', { name: name, phone: $('wgP').value, username: user, title: 'Security guard', status: 'On shift', step: '1' }); if (g.error) return err(g.error);
+  }
+  const r = await postJSON('/api/site', { site: WZ.site, profile: WZ.profile, mode: WZ.mode, onboarded: true }); if (r.error) return err(r.error);
+  $('wiz').remove(); await refreshState(); await refreshGuards(); lastRoute = ''; location.hash = '#setup/golive'; route(); toast('All set. Follow the checklist on this page.');
+}
 async function logout() { await post('/api/logout'); location.hash = ''; boot(); }
 
 /* ---------- live data: Server-Sent Events, with polling as a fallback ---------- */
@@ -225,20 +266,34 @@ function nudgeCheck() {
 async function imHere(id) { await post(`/api/staffwatch/${id}/ack`); nudgeShown = ''; $('nudge').innerHTML = ''; await refreshStaff(); toast('Thanks. Carry on.'); }
 
 /* ---------- navigation ---------- */
-const NAV = [
-  ['live', 'Home', 'live', 'view'], ['response', 'Alerts', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'],
-  ['cases', 'Cases', 'folder', 'audit'], ['setup', 'Setup', 'gear', 'view'],
+/* Three separate views: the admin console, live monitoring (operators, supervisors; admins can switch to it), and the guard phone app (/staff). */
+const MON_NAV = [
+  ['live', 'Home', 'live', 'view'], ['response', 'Alerts', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'], ['cases', 'Cases', 'folder', 'audit'],
 ];
+const ADMIN_NAV = [
+  ['setup/golive', 'Overview', 'shield'], ['setup/cameras', 'Cameras', 'cam'], ['setup/people', 'People', 'people'],
+  ['response', 'Alerts', 'siren'], ['setup/site', 'Settings', 'gear'], ['setup/advanced', 'More', 'grid'],
+];
+const isAdmin = () => !!ME && ME.role === 'admin';
+const viewMode = () => { let v = 'admin'; try { v = localStorage.cg_view || 'admin'; } catch (e) { /* private */ } return isAdmin() && v === 'admin' ? 'admin' : 'monitor'; };
+const solo = () => !!S && S.mode === 'solo';
+const staffRelevant = () => !!S && (S.profile !== 'hostel' || S.cams.some((c) => c.role === 'desk'));
+function setView(v) { try { localStorage.cg_view = v; } catch (e) { /* private */ } location.hash = v === 'admin' ? '#setup/golive' : '#live'; lastRoute = ''; route(); }
 const allowed = (p) => (Array.isArray(p) ? p.some(can) : can(p));
-const parts = () => (location.hash.slice(1) || 'live').split('/');
+const parts = () => (location.hash.slice(1) || (viewMode() === 'admin' ? 'setup/golive' : 'live')).split('/');
+const ADMIN_ACTIVE = { zones: 'setup/cameras', camera: 'setup/cameras', person: 'setup/people', health: 'setup/advanced', playbooks: 'setup/advanced', sim: 'setup/advanced', check: 'setup/advanced', staff: 'setup/advanced', cases: 'setup/advanced', case: 'setup/advanced', log: 'setup/advanced', incident: 'response', account: '' };
 const ACTIVE = { health: 'setup', playbooks: 'setup', sim: 'setup', incident: 'live', camera: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
 function nav() {
-  const cur = parts()[0], n = activeIncidents().length, active = ACTIVE[cur] ?? cur;
+  if (!ME) return;
+  const cur = parts()[0], n = activeIncidents().length, adm = viewMode() === 'admin';
+  const active = adm ? (cur === 'setup' ? 'setup/' + (parts()[1] || 'golive') : ADMIN_ACTIVE[cur] ?? cur) : (ACTIVE[cur] ?? cur);
   const staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
-  const h = NAV.filter((x) => allowed(x[3])).map(([k, label, icon]) => {
-    const b = k === 'live' && n ? n : k === 'staff' && staffBad ? staffBad : 0;
+  const list = adm ? ADMIN_NAV : MON_NAV.filter((x) => allowed(x[3]) && (x[0] !== 'staff' || staffRelevant()));
+  let h = list.map(([k, label, icon]) => {
+    const b = (k === 'live' || k === 'response') && n && k === (adm ? 'response' : 'live') ? n : k === 'staff' && staffBad ? staffBad : 0;
     return `<a href="#${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''}>${ic(icon)}${label}${b ? `<span class="badge">${b}</span>` : ''}</a>`;
   }).join('');
+  if (isAdmin()) h += adm ? `<a href="#live" onclick="setView('monitor');return false" class="swv">${ic('live')}Live view${n ? `<span class="badge">${n}</span>` : ''}</a>` : `<a href="#setup/golive" onclick="setView('admin');return false" class="swv">${ic('gear')}Admin</a>`;
   if ($('nav').innerHTML !== h) $('nav').innerHTML = h;
   document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
 }
@@ -388,7 +443,7 @@ PAGES.live = function () {
     <div class="stat"><div class="l">Active incidents</div><div class="n" style="color:${act.length ? 'var(--bad)' : 'var(--ok)'}">${act.length}</div><div class="s">${late.length ? `<b style="color:var(--bad)">${late.length} late</b> · ` : ''}${act.length ? plural(act.filter((i) => i.response.guard).length, 'guard') + ' responding' : 'All calm'}</div></div>
     <a class="stat" href="#response"><div class="l">Time to reach the scene</div><div class="n">${sc.length ? mmss(sc.reduce((a, b) => a + b, 0) / sc.length) : '—'}</div><div class="s">Average today · ${real} real · ${normal} normal</div></a>
     <div class="stat"><div class="l">Cameras online</div><div class="n">${online}<span class="muted" style="font-size:.6em"> / ${cams.length}</span></div><div class="s">${issues.length ? plural(issues.length, 'needs', 'need') + ' a look' : 'All normal'}</div></div>
-    <a class="stat" href="#staff"><div class="l">Control-room staff</div><div class="n" style="color:${deskBad.length ? 'var(--warn)' : 'inherit'}">${desks.length ? desks.length - deskBad.length + ' / ' + desks.length : '—'}</div><div class="s">${desks.length ? (deskBad.length ? plural(deskBad.length, 'desk') + ' not attentive' : 'Everyone attentive') : 'No desk camera yet'}</div></a></div>`;
+    ${staffRelevant() ? `<a class="stat" href="#staff"><div class="l">Control-room staff</div><div class="n" style="color:${deskBad.length ? 'var(--warn)' : 'inherit'}">${desks.length ? desks.length - deskBad.length + ' / ' + desks.length : '—'}</div><div class="s">${desks.length ? (deskBad.length ? plural(deskBad.length, 'desk') + ' not attentive' : 'Everyone attentive') : 'No desk camera yet'}</div></a>` : ''}</div>`;
   h += act.length ? `<div class="sec-h"><span class="dot" style="color:var(--bad)"></span><h2>Active response</h2><span class="small muted">Guards are sent automatically. Follow each one here.</span></div><div class="rboard">${act.map(rcard).join('')}</div>`
     : `<div class="calm">${ic('shield')}<span>No active incidents.</span><span class="grow"></span>${onShift.length ? `<span class="small" style="color:var(--ink2);font-weight:600">On shift:</span>${onShift.slice(0, 6).map((g) => `<span class="chip">${esc(g.name)}</span>`).join('')}` : '<span class="small" style="color:var(--ink2)">No guard is on shift. Add guards in Setup so alerts can be sent to them.</span>'}</div>`;
   let wall;
