@@ -322,7 +322,7 @@ function appsList() {
   const n = consoleList().length, staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
   return [
     { k: 'console', n: 'Console', i: 'live', g: ['#FF8A5B', '#E5484D'], go: '#live', show: can('view'), badge: n, d: 'Live alerts, one at a time', match: ['live', 'incident'], menu: [] },
-    { k: 'cameras', n: 'Cameras', i: 'cam', g: ['#62B0FF', '#2F6FDB'], go: '#wall', show: can('view'), d: 'Live wall, zones, site map, health', match: ['wall', 'camera', 'zones', 'health', 'check', 'setup/cameras'], menu: [['Live wall', '#wall'], can('cameras') && ['Manage and zones', '#setup/cameras'], ['Health', '#health'], can('check') && ['Check a file', '#check']] },
+    { k: 'cameras', n: 'Cameras', i: 'cam', g: ['#62B0FF', '#2F6FDB'], go: can('cameras') ? '#setup/cameras' : '#wall', show: can('view'), d: 'Add cameras, zones, site map, health', match: ['wall', 'camera', 'zones', 'health', 'check', 'setup/cameras'], menu: [can('cameras') ? ['Cameras and zones', '#setup/cameras'] : ['All cameras', '#wall'], ['Health', '#health'], can('check') && ['Check a file', '#check']] },
     { k: 'alerts', n: 'Alerts', i: 'siren', g: ['#FFC94D', '#F08A24'], go: '#response', show: can('view'), d: 'History and response times', match: ['response'], menu: [] },
     { k: 'staff', n: 'Staff Watch', i: 'desk', g: ['#B98CFF', '#7C4DDB'], go: '#staff', show: can('view') && staffRelevant(), badge: staffBad, d: 'Is the control room awake', match: ['staff'], menu: [] },
     { k: 'cases', n: 'Cases', i: 'folder', g: ['#45D6BC', '#13917A'], go: '#cases', show: can('audit'), d: 'Incidents and evidence', match: ['cases', 'case', 'log'], menu: [['Cases', '#cases'], ['Evidence log', '#log']] },
@@ -388,7 +388,11 @@ function render() {
   const html = S ? fn(p[1], p[2]) : '<div class="skeleton" style="height:44px;width:320px"></div>';
   if (html !== lastHtml) {
     const keep = document.activeElement && document.activeElement.id;
-    lastHtml = html; $('page').innerHTML = html; mountMedia($('page')); mountPlayers($('page'));
+    /* keep the reader's place: live updates re-draw the page, so remember every scroll position and put it back */
+    const pg = $('page'), y = window.scrollY, keepS = [...pg.querySelectorAll('*')].filter((e) => e instanceof HTMLElement && typeof e.className === 'string' && /^[\w-]/.test(e.className.trim()) && (e.scrollTop > 0 || e.scrollLeft > 0)).map((e) => [e.className, [...pg.querySelectorAll('.' + String(e.className).trim().split(/\s+/)[0])].indexOf(e), e.scrollTop, e.scrollLeft]);
+    lastHtml = html; pg.innerHTML = html; mountMedia(pg); mountPlayers(pg);
+    keepS.forEach(([cls, n, t, l]) => { const c = String(cls).trim().split(/\s+/)[0]; const e = c && pg.querySelectorAll('.' + c)[n]; if (e) { e.scrollTop = t; e.scrollLeft = l; } });
+    if (window.scrollY !== y) window.scrollTo(0, y);
     if (keep && $(keep)) $(keep).focus();
   }
 }
@@ -512,8 +516,7 @@ PAGES.wall = function () {
   const onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
   let h = `<div class="top"><div><h1>Cameras</h1><div class="sub">Every camera, live. A coloured ring means it needs a look.</div></div>
     <div class="acts">${can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : ''}</div></div>`;
-  const zn = cams.reduce((a, c) => a + (c.zones || []).length + (c.lines || []).length, 0);
-  h += cams.length ? statStrip([['Live', `${online} of ${cams.length}`, cams.length - online ? `${cams.length - online} offline` : 'all live', '#4ADE80', 'cam'], ['Needs a look', issues.length, issues.length ? issues.map((c) => c.name).slice(0, 2).join(', ') : 'nothing', issues.length ? '#FF5F56' : '#4ADE80', 'alert'], ['Zones and lines', zn, `on ${cams.filter((c) => (c.zones || []).length + (c.lines || []).length).length} cameras`, '#F5A631', 'map'], ['Guards on duty', onShift.length, `${GUARDS.length} in total`, '#5AA9FF', 'people']]) : '';
+  h += camStats();
   let wall;
   if (!cams.length) wall = `<div class="card">${emptyState('cam', 'No cameras yet', 'Connect a CCTV stream (rtsp://...), a webcam (0) or upload a recorded clip. Each camera learns its normal view in about five seconds. Add a desk camera to turn on Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
   else {
@@ -534,6 +537,11 @@ function spark(vals, col, w = 88, h = 32) {
   const xy = v.map((p, i) => [i * w / (n - 1), h - 3 - (mx === mn ? .5 : (p - mn) / (mx - mn)) * (h - 6)]);
   const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '), id = 'sp' + col.replace(/\W/g, '');
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs><polygon points="0,${h} ${line} ${w},${h}" fill="url(#${id})"/><polyline points="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${xy[n - 1][0].toFixed(1)}" cy="${xy[n - 1][1].toFixed(1)}" r="3" fill="${col}"/></svg>`;
+}
+function camStats() {
+  const cams = S.cams, online = cams.filter((c) => c.state !== 'offline').length, issues = cams.filter((c) => c.state !== 'ok' && c.state !== 'connecting'), onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
+  const zn = cams.reduce((a, c) => a + (c.zones || []).length + (c.lines || []).length, 0);
+  return cams.length ? statStrip([['Live', `${online} of ${cams.length}`, cams.length - online ? `${cams.length - online} offline` : 'all live', '#4ADE80', 'cam'], ['Needs a look', issues.length, issues.length ? issues.map((c) => c.name).slice(0, 2).join(', ') : 'nothing', issues.length ? '#FF5F56' : '#4ADE80', 'alert'], ['Zones and lines', zn, `on ${cams.filter((c) => (c.zones || []).length + (c.lines || []).length).length} cameras`, '#F5A631', 'map'], ['Guards on duty', onShift.length, `${GUARDS.length} in total`, '#5AA9FF', 'people']]) : '';
 }
 function statStrip(items) { return `<div class="stats">${items.map(([t, v, note, col, icon]) => `<div class="stat"><span class="si" style="--c:${col}">${ic(icon)}</span><span style="min-width:0"><span class="st">${t}</span><b class="tnum">${v}</b><small class="ellip">${note || ''}</small></span></div>`).join('')}</div>`; }
 function kpi(t, v, note, good, vals, col) { return `<div class="kpi"><div class="kh"><span>${t}</span>${note ? `<em class="${good ? 'g' : 'b'}">${note}</em>` : ''}</div><div class="kv"><b class="tnum">${v}</b>${vals ? spark(vals, col) : ''}</div></div>`; }

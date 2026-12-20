@@ -354,8 +354,19 @@ async function placePin(e) {
   S.map.pins = r.pins; const n = S.cams.find((c) => !r.pins[c.id]); PIN_CAM = n ? n.id : ''; rerender();
 }
 function setupCams() {
-  return setupCamsTable() + mapEditor();
+  return camStats() + camCards() + mapEditor();
 }
+/* camera cards: the picture first, with its state, zones and who covers it; click to draw zones */
+function camCards() {
+  if (!S.cams.length) return setupCamsTable();
+  const hot = new Set(consoleList().map((i) => i.cam));
+  return `<div class="ccards">${S.cams.map((c) => { const [t, cls] = camState(c), bad = c.state === 'offline' || c.state === 'tamper', zn = (c.zones || []).length + (c.lines || []).length, g = guardsFor(c.name);
+    return `<a class="ccard${bad ? ' bad' : ''}${hot.has(c.id) ? ' hot' : ''}" href="${can('cameras') ? '#zones/' + esc(c.id) : '#camera/' + esc(c.id)}">${vid(c.id)}
+      <span class="tl ${bad ? 'b' : ''}"><i></i>${bad ? esc(t).toUpperCase() : c.state === 'connecting' ? 'CONNECTING' : 'LIVE'}</span><span class="tr">${c.role === 'desk' ? 'Desk watch' : zn ? plural(zn, 'zone') : 'No zones yet'}</span>
+      <span class="bt"><b class="ellip">${esc(c.name)}</b><small class="ellip">${c.role === 'desk' ? esc(c.operator || 'Desk') : g.length ? 'Covered by ' + esc(g.map((x) => x.name).join(', ')) : 'No guard covers this camera'} · <span class="${cls === 'ok' ? '' : 'w'}">${esc(t)}</span></small></span></a>`; }).join('')}</div>
+    <div class="row-flex" style="margin:4px 0 6px"><span class="small muted">Click a camera to draw its zones. <a href="javascript:void 0" onclick="CAMTBL=!CAMTBL;rerender()">${CAMTBL ? 'Hide' : 'Show'} the detail table</a></span></div>${CAMTBL ? setupCamsTable() : ''}`;
+}
+let CAMTBL = false;
 function setupCamsTable() {
   if (!S.cams.length) return `<div class="card">${emptyState('cam', 'No cameras yet', 'Add scene cameras for gates, corridors and streets, and desk cameras for Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
   const ZT = { restricted: 'Restricted', curfew: 'After hours', loiter: 'Loitering', entry: 'Entry', desk: 'Desk area' };
