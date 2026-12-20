@@ -66,7 +66,7 @@ async function boot() {
   const m = await (await fetch('/api/me')).json();
   ME = m.user;
   if (!ME) {
-    $('app').innerHTML = `<div class="hd"><b>CamGuard guard app</b></div><form class="card pad" onsubmit="login();return false"><h2 style="font-size:20px;font-weight:800;margin-bottom:6px">Sign in</h2><p class="small muted" style="margin-bottom:14px">Use the guard account your supervisor gave you.</p>
+    $('app').innerHTML = `<div class="hd"><b>CamGuard guard app</b></div><form class="card pad" onsubmit="login();return false"><h2 style="font-size:20px;font-weight:800;margin-bottom:6px">Sign in</h2><p class="small muted" style="margin-bottom:14px">Use the guard account the administrator gave you.</p>
       <label class="field"><span>Username</span><input id="u" autocomplete="username"></label><label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password"></label><div class="err" id="e"></div><button class="btn primary block big">Sign in</button></form>`;
     if (window.PV_SRC) { $('u').value = 'ali'; $('p').value = 'preview'; }
     return;
@@ -88,7 +88,7 @@ function action(i) {
   if (r.stage === 'dispatched') return `<button class="go red" onclick="stage(${i.id},'acknowledged')">${svg(IC.run)}On my way</button>`;
   if (r.stage === 'acknowledged') return `<button class="go" onclick="stage(${i.id},'on_scene')">${svg(IC.pin)}I'm there</button>`;
   if (!r.verdict) return `<p style="font-weight:800;margin:0">What did you find?</p><div class="two"><button class="go red" onclick="realSheet(${i.id})">${svg(IC.siren)}Real incident<small>backup is called</small></button><button class="go green" onclick="normalSheet(${i.id})">${svg(IC.ok)}Normal<small>false alarm</small></button></div>`;
-  if (!r.closed) return `<div class="banner bad">${svg(IC.siren)}<span>Real incident. Backup and the supervisor are alerted.</span></div><button class="go green" onclick="closeSheet(${i.id})">${svg(IC.here)}Under control</button>`;
+  if (!r.closed) return `<div class="banner bad">${svg(IC.siren)}<span>Real incident. Backup and the control room are alerted.</span></div><button class="go green" onclick="closeSheet(${i.id})">${svg(IC.here)}Under control</button>`;
   return '';
 }
 function taskCard(i, first) {
@@ -109,7 +109,7 @@ async function load() {
   if (fresh.length) { beep(); clearInterval(beepT); beepT = setInterval(() => (T.active.some((i) => i.response.stage === 'dispatched') ? beep(2) : clearInterval(beepT)), 8000); }
   const g = T.guard || {};
   $('app').innerHTML = `<div class="hd"><span class="av c0">${esc((T.me || '?')[0])}</span><div class="grow"><b>${esc(T.me)}</b><div class="small muted">${esc(T.site)}${g.zone ? ' · ' + esc(g.zone) : ''}</div></div><button class="btn small" onclick="location.href=FULL+'?switch=1'">Switch</button><button class="btn small" onclick="logout()">Sign out</button></div>
-    ${!T.guard ? '<div class="banner warn small">This account is not linked to a guard yet. Ask your supervisor to add your username to your guard profile.</div>' : ''}
+    ${!T.guard ? '<div class="banner warn small">This account is not linked to a guard yet. Ask the administrator to add your username to your guard profile.</div>' : ''}
     ${act.length ? act.map((i, n) => (n === 0 ? taskCard(i, true) : `<a class="other" href="#" onclick="return false"><span class="chip bad">Also open</span><span class="grow ellip">${esc(i.title)}</span></a>`)).join('')
       : `<div class="task done"><div class="band calm"><span class="k">All calm</span></div><div class="body"><h2>No alert for you</h2><p class="muted small" style="margin:0">Keep this page open. When a camera sees something near you, it appears here with a sound and vibration.</p></div></div>`}
     ${T.recent.length ? `<div class="card"><div class="card-h"><h2>Earlier</h2></div><div class="list">${T.recent.map((i) => `<div class="item"><span class="grow"><span class="t">${esc(i.title)}</span><br><span class="s">${ago(i.t)} · ${i.response.verdict ? (i.response.verdict.real ? 'Real' : 'Normal: ' + esc(i.response.verdict.reason)) : 'Closed'}</span></span></div>`).join('')}</div></div>` : ''}
@@ -126,7 +126,7 @@ function sheet(title, name, list, extra, onsubmit) {
     ${extra || ''}<label class="field"><span>Note (optional)</span><input name="note"></label><div class="two"><button type="button" class="go ghost" style="height:56px" onclick="$('sheet').innerHTML=''">Cancel</button><button class="go" style="height:56px" type="submit">Send</button></div></form></div>`;
   const f = $('sheet').querySelector('form'); f.onsubmit = (e) => { e.preventDefault(); onsubmit(new FormData(f)); };
 }
-const realSheet = (id) => sheet('Real incident', '', null, '<p class="small muted" style="margin:0">The supervisor and backup are alerted at once. Stay safe and keep watching.</p>', (f) => call(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }, 'Backup is on the way'));
+const realSheet = (id) => sheet('Real incident', '', null, '<p class="small muted" style="margin:0">The control room and backup are alerted at once. Stay safe and keep watching.</p>', (f) => call(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }, 'Backup is on the way'));
 const normalSheet = (id) => sheet('Why was it normal?', 'reason', T.false_reasons, '', (f) => call(`/api/incident/${id}/verdict`, { real: 0, reason: f.get('reason'), note: f.get('note') || '' }, 'Closed as normal. Thank you.'));
 const closeSheet = (id) => sheet('What was done?', 'action', T.real_actions, '', (f) => call(`/api/incident/${id}/close`, { action: f.get('action'), note: f.get('note') || '' }, 'Closed. Well done.'));
 function wire() {

@@ -216,7 +216,7 @@ function onboard() {
     <div class="foot"><button class="btn primary" onclick="wzNext()">Next</button></div>`;
   else if (WZ.step === 2) body = `<h1>Who will respond to alerts?</h1><p class="lead">This decides which screens you see. Pick the closest one.</p>
     <div class="opts" style="margin-bottom:14px"><label><input type="radio" name="wzm" value="solo" ${WZ.mode === 'solo' ? 'checked' : ''}><span><b>One guard</b><br><span class="small muted">A small place with a single guard and a few cameras. Simple screens: the alert goes straight to that guard.</span></span></label>
-    <label><input type="radio" name="wzm" value="team" ${WZ.mode === 'team' ? 'checked' : ''}><span><b>Several guards and shifts</b><br><span class="small muted">Many cameras, more than one guard, supervisors or control-room operators. Adds shifts, who covers which camera, and a back-up if a guard does not answer.</span></span></label></div>
+    <label><input type="radio" name="wzm" value="team" ${WZ.mode === 'team' ? 'checked' : ''}><span><b>Several guards and shifts</b><br><span class="small muted">Many cameras, more than one guard, or control-room operators. Adds shifts, who covers which camera, and a back-up if a guard does not answer.</span></span></label></div>
     <div class="foot"><button class="btn" onclick="WZ.step=1;onboard()">Back</button><button class="btn primary" onclick="wzNext()">Next</button></div>`;
   else body = `<h1>${WZ.mode === 'solo' ? 'Add your guard' : 'Add your first guard'}</h1><p class="lead">The guard gets alerts on their phone. You can skip this and do it later in People.</p>
     <div class="pair"><label class="field"><span>Guard name</span><input id="wgN" autocomplete="off"></label><label class="field"><span>Phone number</span><input id="wgP" placeholder="+92 300 1234567" autocomplete="off"></label></div>
@@ -293,14 +293,14 @@ function nudgeCheck() {
   nudgeShown = key;
   $('nudge').innerHTML = d ? `<div class="nudge-cover" role="alertdialog" aria-labelledby="nh"><div class="nudge-box"><div class="art">${ic('bell')}</div>
     <h2 id="nh">Are you there, ${esc(String(ME.full_name).split(' ')[0])}?</h2>
-    <p class="muted">Staff Watch saw <b>${esc(d.label.toLowerCase())}</b> at ${esc(d.name)}. Press the button to carry on. If nobody answers, your supervisor is told.</p>
+    <p class="muted">Staff Watch saw <b>${esc(d.label.toLowerCase())}</b> at ${esc(d.name)}. Press the button to carry on. If nobody answers, the administrator is told.</p>
     <button class="btn primary big" onclick="imHere('${esc(d.id)}')">${ic('check')}I'm here</button></div></div>` : '';
   if (d) chime(3);
 }
 async function imHere(id) { await post(`/api/staffwatch/${id}/ack`); nudgeShown = ''; $('nudge').innerHTML = ''; await refreshStaff(); toast('Thanks. Carry on.'); }
 
 /* ---------- navigation ---------- */
-/* Three separate views: the admin console, live monitoring (operators, supervisors; admins can switch to it), and the guard phone app (/staff). */
+/* Three separate views: the admin console, live monitoring (operators; admins can switch to it), and the guard phone app (/staff). */
 const MON_NAV = [
   ['live', 'Console', 'live', 'view'], ['wall', 'Cameras', 'cam', 'view'], ['response', 'Alerts', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'], ['cases', 'Cases', 'folder', 'audit'],
 ];
@@ -401,7 +401,7 @@ function rerender() { lastHtml = ''; render(); }
 /* ---------- shared pieces ---------- */
 function decideButtons(i, big) {
   if (verdictOf(i)) return '';
-  if (!can('decide')) return '<span class="small muted">The guard or a supervisor decides.</span>';
+  if (!can('decide')) return '<span class="small muted">The guard or the control room decides.</span>';
   return `<button class="btn bad${big ? ' big' : ' small'}" onclick="event.preventDefault();askReal(${i.id})">${ic('siren')}Real</button><button class="btn${big ? ' big' : ' small'}" onclick="event.preventDefault();askNormal(${i.id})">${ic('check')}Normal</button>`;
 }
 function askConfirm(id) { askReal(id); }
@@ -698,7 +698,7 @@ PAGES.incident = function (id) {
   if (r && r.closed) verdict = `<div class="banner ${v && v[1] === 'bad' ? 'bad' : 'ok'}">${ic('check')}<span>${v ? v[0] : 'Closed'}. Closed by ${esc(r.closed.by)} at ${hhmm(r.closed.t)}: ${esc(r.closed.action)}</span></div>${r.closed.note ? `<p class="small muted" style="margin-top:8px">${esc(r.closed.note)}</p>` : ''}`;
   else if (!v) verdict = can('decide') ? `<div class="big-choice"><button class="btn bad" onclick="askReal(${i.id})">${ic('siren')}Real incident<small>Backup and the plan start</small></button><button class="btn" onclick="askNormal(${i.id})">${ic('check')}Normal activity<small>Guard stands down</small></button></div>
       <p class="small muted" style="margin-top:10px">${r && r.guard ? `${esc(r.guard.name)} can also answer from the scene on their phone. ` : ''}Keys: <span class="kbd">C</span> real · <span class="kbd">R</span> normal · <span class="kbd">J</span>/<span class="kbd">K</span> next</p>`
-    : `<p class="small muted">${r && r.guard ? esc(r.guard.name) + ' answers from the scene, or a supervisor decides from the video.' : 'A supervisor decides.'}</p>`;
+    : `<p class="small muted">${r && r.guard ? esc(r.guard.name) + ' answers from the scene, or the control room decides from the video.' : 'The control room decides.'}</p>`;
   else verdict = `<div class="banner ${v[1]}">${ic(v[1] === 'bad' ? 'siren' : 'check')}<span>${v[0]}${r && r.verdict ? `, said ${esc(r.verdict.by)} at ${hhmm(r.verdict.t)}` : i.by ? ` · ${esc(i.by)}` : ''}</span></div>
       ${r && r.verdict && r.verdict.note ? `<p class="small muted" style="margin-top:8px">${esc(r.verdict.note)}</p>` : ''}
       ${v[1] === 'bad' && r && !r.closed && can('decide') ? `<button class="btn primary block" style="margin-top:12px" onclick="askClose(${i.id})">${ic('check')}Under control: close incident</button>` : ''}`;
@@ -732,7 +732,7 @@ async function tick(id, n, done) { const r = await post(`/api/incident/${id}/che
 const radios = (name, list, first) => `<div class="opts">${list.map((x, n) => `<label><input type="radio" name="${name}" value="${esc(x)}" ${n === 0 && first ? 'checked' : ''} required>${esc(x)}</label>`).join('')}</div>`;
 function askReal(id) {
   const i = S.incidents.find((x) => x.id === id); if (!i) return;
-  dialog(`<h2>Real incident?</h2><p class="lead">${esc(i.title)}. The backup plan starts at once: the supervisor and the people in the plan are alerted${S.telegram ? ', and the Telegram group gets the photo' : ''}. A case is opened. The police are only contacted if you choose to.</p>
+  dialog(`<h2>Real incident?</h2><p class="lead">${esc(i.title)}. The backup plan starts at once: the people in the plan are alerted${S.telegram ? ', and the Telegram group gets the photo' : ''}. A case is opened. The police are only contacted if you choose to.</p>
     <label class="field"><span>What do you see? (optional)</span><input name="note" placeholder="Two men climbing the east wall"></label>
     <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn bad" type="submit">${ic('siren')}Yes, it is real</button></div>`,
   async (f) => { const r = await post(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }); if (r.error) return r.error; toast(r.result); await refreshState(); applyState(S); rerender(); });

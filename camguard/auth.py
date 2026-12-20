@@ -2,13 +2,12 @@
 import hashlib, hmac, json, os, re, secrets, sqlite3, threading, time, base64
 from . import store
 
-ROLES = {
-    "admin":      {"label": "Administrator", "perms": {"view", "cameras", "check", "decide", "dispatch", "audit", "settings", "users", "playbooks", "staff"}},
-    "supervisor": {"label": "Security supervisor", "perms": {"view", "cameras", "check", "decide", "dispatch", "audit", "playbooks", "staff"}},
-    "operator":   {"label": "Control-room operator", "perms": {"view", "cameras", "check", "dispatch"}},
-    "guard":      {"label": "Security guard (phone app)", "perms": {"respond"}},
-    "auditor":    {"label": "Auditor (read only)", "perms": {"view", "audit", "staff"}},
+ROLES = {   # three roles only: the person who runs the system, the people who watch it, and the guards who respond
+    "admin":    {"label": "Administrator", "perms": {"view", "cameras", "check", "decide", "dispatch", "audit", "settings", "users", "playbooks", "staff"}},
+    "operator": {"label": "Control-room operator", "perms": {"view", "cameras", "check", "decide", "dispatch", "audit"}},
+    "guard":    {"label": "Security guard (phone app)", "perms": {"respond"}},
 }
+OLD_ROLES = {"supervisor": "operator", "auditor": "operator"}   # accounts made before the roles were merged
 COMMON = {"password", "passw0rd", "qwerty", "letmein", "admin", "welcome", "camguard", "iloveyou", "123456", "12345678", "123456789", "abc123", "pakistan", "cust"}
 SESSION_HOURS = 8; MAX_FAILS = 5; LOCK_SECONDS = 300
 
@@ -79,7 +78,7 @@ class Auth:
 
     def _row(self, r):
         if not r: return None
-        return {"id": r[0], "username": r[1], "full_name": r[2], "role": r[3], "active": bool(r[6]), "last_login": r[10], "created": r[9]}
+        return {"id": r[0], "username": r[1], "full_name": r[2], "role": OLD_ROLES.get(r[3], r[3]), "active": bool(r[6]), "last_login": r[10], "created": r[9]}
 
     def get(self, uid): return self._row(self.db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
 

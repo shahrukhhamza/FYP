@@ -9,13 +9,15 @@ First run: the page shows "Create the administrator". There is no default passwo
 
 ## Roles
 
-| Role | Watch cameras | Cameras, zones, check files | Confirm or reject alerts, cases | Playbooks | Staff Watch (all desks) | Evidence log | Site and Telegram settings | Manage users |
+Three roles only.
+
+| Role | Watch cameras | Cameras, zones, check files | Confirm or reject alerts, send guards, cases | Evidence log | Playbooks | Staff Watch (all desks) | Site and Telegram settings | Manage users |
 |---|---|---|---|---|---|---|---|---|
 | Administrator | yes | yes | yes | yes | yes | yes | yes | yes |
-| Security supervisor | yes | yes | yes | yes | yes | yes | no | no |
-| Control-room operator | yes | yes | no (can send guards) | no | own desk only | no | no | no |
+| Control-room operator | yes | yes | yes | yes (read) | no | own desk only | no | no |
 | Security guard (phone app) | only alerts sent to them | no | real or normal for their own alert | no | no | no | no | no |
-| Auditor (read only) | yes | no | no | no | yes (read) | yes | no | no |
+
+Accounts made earlier as "supervisor" or "auditor" now sign in as control-room operators.
 
 The server checks the role on every request, not only in the menu, so hiding a button is not the only protection.
 
@@ -43,8 +45,8 @@ CamGuard is a response system, not only detection. Every alert runs this loop, a
 2. **Guard alerted, automatically, within a second.** The nearest guard on shift who covers that camera gets it on the guard phone app (photo with faces blurred, place, what to do), plus Telegram if set up (SMS simulated). The control room does not have to click anything first.
 3. **No answer? Next guard.** If the guard does not press "On my way" within the limit (threat 30 s, suspicious 60 s, camera 120 s; set per playbook), the next guard is sent. If nobody answers, the supervisor and control room are told.
 4. **On the way, on scene.** The guard presses "On my way" then "I'm there". Late arrival is flagged. The control room can also mark these if the guard reported by radio.
-5. **Verdict: real or normal.** The guard on scene (or a supervisor from the video) says what it was. *Normal* needs a reason (resident, visitor, animal or shadow, drill, camera glitch, other) and the guard stands down. *Real* starts the backup plan at once (supervisor and the playbook list), opens a case, and offers "Alert the police".
-6. **Under control: closed.** The guard or supervisor closes it with what was done (person sent away, handed over, police called, area secured...). The case gets the note and the full timeline.
+5. **Verdict: real or normal.** The guard on scene (or an operator from the video) says what it was. *Normal* needs a reason (resident, visitor, animal or shadow, drill, camera glitch, other) and the guard stands down. *Real* starts the backup plan at once (supervisor and the playbook list), opens a case, and offers "Alert the police".
+6. **Under control: closed.** The guard or an operator closes it with what was done (person sent away, handed over, police called, area secured...). The case gets the note and the full timeline.
 
 The **Response** page shows how fast guards were sent, answered and arrived, the share within the limit, real vs normal, the reasons for false alarms, and each guard's record. The **Simulator** has a "Response drill" that raises a test alert on a real camera so you can time the whole loop with a real guard.
 

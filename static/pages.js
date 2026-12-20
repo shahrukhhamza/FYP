@@ -95,10 +95,10 @@ async function runCheck(file) { if (!file) return; CHECK = 'busy'; rerender(); c
 const DESK_C = { attentive: 'ok', starting: 'info', away: 'warn', asleep: 'bad', phone: 'warn', looking: 'warn' };
 PAGES.staff = function () {
   const st = STAFF;
-  let h = `<div class="top"><div><h1>Staff Watch</h1><div class="sub">Is the person on each monitoring desk awake, at the desk and watching the screens? A nudge comes first; the supervisor is told only if nobody answers.</div></div>
+  let h = `<div class="top"><div><h1>Staff Watch</h1><div class="sub">Is the person on each monitoring desk awake, at the desk and watching the screens? A nudge comes first; the administrator is told only if nobody answers.</div></div>
     <div class="acts">${can('cameras') ? `<button class="btn primary" onclick="addCamera('desk')">${ic('plus')}Add desk camera</button>` : ''}</div></div>`;
   if (!st) return h + '<div class="skeleton" style="height:300px"></div>';
-  if (!st.desks.length) return h + `<div class="card">${emptyState('desk', st.all ? 'No desk cameras yet' : 'No desk is assigned to you', st.all ? 'Point a camera (a webcam is fine) at an operator\u2019s desk and add it as a desk camera. CamGuard then checks for sleeping, an empty seat and phone use.' : 'Ask your supervisor to set you as the operator of a desk camera.', st.all && can('cameras') ? `<button class="btn primary" onclick="addCamera('desk')">${ic('plus')}Add a desk camera</button>` : '')}</div>`;
+  if (!st.desks.length) return h + `<div class="card">${emptyState('desk', st.all ? 'No desk cameras yet' : 'No desk is assigned to you', st.all ? 'Point a camera (a webcam is fine) at an operator\u2019s desk and add it as a desk camera. CamGuard then checks for sleeping, an empty seat and phone use.' : 'Ask the administrator to set you as the operator of a desk camera.', st.all && can('cameras') ? `<button class="btn primary" onclick="addCamera('desk')">${ic('plus')}Add a desk camera</button>` : '')}</div>`;
   const L = st.limits, day = new Date().toISOString().slice(0, 10);
   const rowFor = (d) => st.report.find((r) => r.desk === d.name && r.day === day);
   h += `<div class="desks" style="margin-bottom:var(--gap)">${st.desks.map((d) => {
@@ -150,7 +150,7 @@ PAGES.cases = function () {
   if (!CASES) return h + '<div class="skeleton" style="height:240px"></div>';
   const inc = S.incidents, real = inc.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'bad').length, norm = inc.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'ok').length;
   h += statStrip([['Cases', CASES.length, `${CASES.filter((c) => c.status === 'open').length} open`, '#B18CFF', 'folder'], ['Real incidents', real, 'confirmed by a person', '#FF5F56', 'siren'], ['Normal activity', norm, 'false alarms closed', '#4ADE80', 'check'], ['Evidence', 'Chained', 'every record hash-linked', '#5AA9FF', 'shield']]);
-  if (!CASES.length) return h + `<div class="card">${emptyState('folder', 'No cases yet', 'When a supervisor confirms an alert, its case opens here automatically.')}</div>`;
+  if (!CASES.length) return h + `<div class="card">${emptyState('folder', 'No cases yet', 'When someone confirms an alert, its case opens here automatically.')}</div>`;
   return h + `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Case</th><th>Type</th><th>Grade</th><th>Camera</th><th>Opened</th><th>Notes</th><th>Status</th></tr></thead><tbody>
     ${CASES.map((c) => `<tr class="click" onclick="location.hash='#case/${c.id}'"><td><b>#${c.id} ${esc(c.title)}</b></td><td>${esc(kind(c.kind)[0])}</td><td>${grade(c.level)}</td><td>${esc(c.cam_name)}</td><td class="small muted">${dateTime(c.opened)} by ${esc(c.opened_by)}</td><td class="tnum">${c.notes.length}</td><td><span class="chip ${c.status === 'open' ? 'warn' : 'ok'}">${c.status === 'open' ? 'Open' : 'Closed'}</span></td></tr>`).join('')}</tbody></table></div>`;
 };
@@ -220,7 +220,7 @@ PAGES.playbooks = function (id) {
   return h + `<div class="cols" style="--min:340px">${PBS.map((p) => `<div class="card"><div class="card-h"><h2>${esc(p.name)}</h2>${can('playbooks') ? `<button class="btn small" onclick="editPb('${esc(p.id)}')">Edit</button>` : ''}</div>
     <div class="pad"><div class="row-flex" style="gap:6px;margin-bottom:12px">${(p.applies || []).map((k) => `<span class="chip">${esc((PB_KINDS.find((x) => x[0] === k) || [k, k])[1])}</span>`).join('')}</div>
     <div class="steps">${p.steps.map((s, n) => `<div class="step"><span class="n">${n + 1}</span><div class="grow"><b>${esc(s.who)}</b><div class="small muted">${esc(s.channels.join(' then '))} · waits ${s.ack_seconds} s for "I have it"</div></div></div>`).join('')}</div>
-    <p class="small muted" style="margin-top:10px">${p.police && p.police.after_confirm ? 'Police: offered to the supervisor after confirming, never automatic.' : 'Police: not part of this plan.'}</p>
+    <p class="small muted" style="margin-top:10px">${p.police && p.police.after_confirm ? 'Police: offered after confirming, never automatic.' : 'Police: not part of this plan.'}</p>
     <div class="section-t" style="margin-top:14px">Guard on site</div><p class="small muted">Answer within <b>${p.ack_s || '—'} s</b> or the next guard is sent · reach the place within <b>${p.ack_s ? p.scene_s : '—'} s</b></p>
     ${(p.actions || []).length ? `<ul class="small" style="margin:8px 0 0;padding-left:18px;color:var(--ink2);line-height:1.7">${p.actions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}</div></div>`).join('')}</div>`;
 };
@@ -396,7 +396,7 @@ function setupAlerts() {
     <div class="side"><div class="card pad"><div class="section-t">How to set it up</div><ol class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.9"><li>In Telegram, open @BotFather and create a bot.</li><li>Copy the token it gives you.</li><li>Add the bot to your security group and send it a message.</li><li>Paste the token and the group's chat id here, then send a test.</li></ol><p class="small muted" style="margin-top:10px">SMS and phone calls are simulated in this build and written to the evidence log.</p></div></div></div>`;
 }
 function setupRoles() {
-  const rows = [['Administrator', 'Everything: site, accounts, alert delivery, cameras, zones, guards, playbooks, decisions, evidence, simulator'], ['Security supervisor', 'Confirm or reject alerts, alert the police, cases and unmasking, playbooks, all Staff Watch desks, cameras'], ['Control-room operator', 'Watch cameras, add cameras, check files, answer their own Staff Watch nudges. Cannot confirm alerts'], ['Auditor', 'Read only: cameras, cases, evidence log, Staff Watch reports']];
+  const rows = [['Administrator', 'Runs the system: site, accounts, alert delivery, cameras, zones, guards, playbooks, Staff Watch for every desk, plus everything an operator does'], ['Control-room operator', 'Watches the cameras, confirms or rejects alerts, sends guards, alerts the police, opens cases and reads the evidence log. Answers their own Staff Watch nudges'], ['Security guard', 'Phone app only: gets the alert, presses On my way and I\u2019m there, then says Real or Normal from the scene']];
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:240px">Role</th><th>Can do</th></tr></thead><tbody>${rows.map((r) => `<tr><td><b>${r[0]}</b></td><td class="muted">${r[1]}</td></tr>`).join('')}</tbody></table></div>`;
 }
 async function reloadUsers() { USERS = await api('/api/users'); if (!Array.isArray(USERS)) USERS = []; rerender(); }
