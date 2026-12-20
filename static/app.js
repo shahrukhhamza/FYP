@@ -12,6 +12,10 @@ const ONROUTE = {};          // name -> loader run when the route opens
 
 /* ---------- icons ---------- */
 const I = {
+  home: '<path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>',
+  updown: '<path d="m7 10 5-5 5 5M7 14l5 5 5-5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   live: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/>',
   cam: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>',
@@ -324,27 +328,48 @@ function appsList() {
     { k: 'cases', n: 'Cases', i: 'folder', g: ['#45D6BC', '#13917A'], go: '#cases', show: can('audit'), d: 'Incidents and evidence', match: ['cases', 'case', 'log'], menu: [['Cases', '#cases'], ['Evidence log', '#log']] },
     { k: 'people', n: 'People', i: 'people', g: ['#5BD68F', '#16884A'], go: '#setup/people', show: can('users') || isAdmin(), d: 'Guards and sign-in accounts', match: ['person', 'setup/people'], menu: [] },
     { k: 'drills', n: 'Drills', i: 'lab', g: ['#FF92C6', '#D6457F'], go: '#sim', show: can('view'), d: 'Practise a response', match: ['sim'], menu: [] },
-    { k: 'settings', n: 'Settings', i: 'gear', g: ['#A9B4C2', '#5B6878'], go: '#setup/golive', show: isAdmin(), d: 'Go-live check, site, alerts', match: ['setup/golive', 'setup/site', 'setup/advanced', 'playbooks'], menu: [['Go-live check', '#setup/golive'], ['Site and alerts', '#setup/site'], !solo() && ['Playbooks', '#playbooks'], ['Roles', '#setup/advanced']] },
+    { k: 'settings', n: 'Settings', i: 'gear', g: ['#A9B4C2', '#5B6878'], go: '#setup/golive', show: isAdmin(), d: 'Go-live check, site, alerts', match: ['setup/golive', 'setup/site', 'setup/advanced', 'playbooks'], menu: [['Go-live check', '#setup/golive'], ['Site and alerts', '#setup/site'], !solo() && ['Playbooks', '#playbooks'], ['Roles and tools', '#setup/advanced']] },
   ].filter((a) => a.show).map((a) => ({ ...a, menu: a.menu.filter(Boolean) }));
 }
 const routeKey = () => { const p = parts(); return p[0] === 'setup' ? 'setup/' + (p[1] || 'golive') : p[0]; };
 const curApp = () => appsList().find((a) => a.match.includes(routeKey()));
+/* Sidebar shell: Monitor and Records sections, Settings at the bottom (its sections open inside the sidebar), profile switcher last. */
+const LOGO_SVG = '<svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2.2 35 7.9v11.4c0 9.3-6.3 16.2-15 18.5C11.3 35.5 5 28.6 5 19.3V7.9L20 2.2z" fill="#F5A631"/><circle cx="20" cy="19.6" r="8.6" fill="#0B1118"/><circle cx="20" cy="19.6" r="5" fill="none" stroke="#F5A631" stroke-width="1.6"/><circle cx="20" cy="19.6" r="2.1" fill="#FFD866"/></svg>';
+let READYNAV = null, readyNavT = 0;
+function readyNav() { if (!isAdmin()) return null; if (Date.now() - readyNavT > 60000) { readyNavT = Date.now(); api('/api/readiness').then((r) => { if (r && r.total) { READYNAV = r; nav(); } }).catch(() => {}); } return READYNAV; }
+function sbItem(href, icon, label, on, badge, hot) {
+  return `<a href="${href}" class="sbi${on ? ' on' : ''}"${on ? ' aria-current="page"' : ''}>${ic(icon)}<span class="l">${label}</span>${badge ? `<span class="cnt${hot ? ' hot' : ''}">${badge}</span>` : ''}</a>`;
+}
 function nav() {
   if (!ME) return;
-  const n = consoleList().length, app = curApp(), key = '#' + parts().join('/');
-  const name = app ? `<span class="appdot" style="--g1:${app.g[0]};--g2:${app.g[1]}">${ic(app.i)}</span><b>${app.n}</b>` : parts()[0] === 'home' ? '' : parts()[0] === 'account' ? '<b>My account</b>' : '';
-  if ($('appName').innerHTML !== name) $('appName').innerHTML = name;
-  const menu = app && app.menu.length > 1 ? app.menu : [];
+  const n = consoleList().length, app = curApp(), key = '#' + parts().join('/'), k = app ? app.k : parts()[0] === 'home' ? 'home' : '';
+  const A = Object.fromEntries(appsList().map((a) => [a.k, a]));
+  const it = (ak, label) => A[ak] ? sbItem(A[ak].go, A[ak].i, label || A[ak].n, k === ak, A[ak].badge, ak === 'console') : '';
+  const camN = S ? S.cams.length : 0, onDuty = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift').length;
+  const rd = readyNav();
+  const setSubs = k === 'settings' && A.settings ? `<div class="sbsub">${A.settings.menu.map(([l, r]) => `<a href="${r}" class="${key === r || (key.startsWith(r) && r !== '#setup') ? 'on' : ''}">${l}</a>`).join('')}</div>` : '';
+  const sb = `<div class="sbtop"><a class="sblogo" href="#home" aria-label="CamGuard home"><span class="lg">${LOGO_SVG}</span><span><b>CamGuard</b><em>AI</em><small>Security response</small></span></a></div>
+    <div class="sbsite"><span class="ws">${esc(initials(S && S.site || 'C'))}</span><span class="grow" style="min-width:0"><b class="ellip">${esc(S && S.site || 'Your site')}</b><small><i></i>${esc((S && S.profile_label) || 'Live')} · ${solo() ? 'one guard' : 'team'}</small></span></div>
+    <nav class="sbnav" aria-label="Main">
+      <div class="sbsec">Monitor</div>${sbItem('#home', 'home', 'Home', k === 'home')}${it('console')}${A.cameras ? sbItem(A.cameras.go, 'cam', 'Cameras', k === 'cameras', camN || '') : ''}${it('staff')}
+      <div class="sbsec">Records</div>${it('alerts', 'Alert history')}${it('cases')}${A.people ? sbItem(A.people.go, 'people', 'People', k === 'people', onDuty || '') : ''}${it('drills')}
+    </nav><span class="grow"></span>
+    ${rd && !rd.ready && k !== 'settings' ? `<a class="sbready" href="#setup/golive"><span><b>Go-live check</b><em>${rd.done}/${rd.total}</em></span><i><s style="width:${Math.round(100 * rd.done / rd.total)}%"></s></i></a>` : ''}
+    ${A.settings ? sbItem(A.settings.go, 'gear', 'Settings', k === 'settings') + setSubs : ''}
+    <button class="sbi" onclick="theme()">${ic('moon')}<span class="l">Light or dark</span></button>
+    <button class="sbme" id="meBtn" onclick="acctMenu(event)" aria-haspopup="true" aria-label="Switch profile or sign out">${avatar(ME.full_name)}<span class="grow" style="min-width:0"><b class="ellip">${esc(ME.full_name)}</b><small>${esc((ROLES[ME.role] || ME.role))}</small></span>${ic('updown')}</button>`;
+  if ($('sb').innerHTML !== sb) $('sb').innerHTML = sb;
+  const menu = app && app.menu.length > 1 && k !== 'settings' ? app.menu : [];
   const sel = menu.find((m) => m[1] === key) || menu.find((m) => key.startsWith(m[1])) || menu[0];
-  const h = menu.map(([l, r]) => `<a href="${r}" class="${sel && sel[1] === r ? 'on' : ''}">${l}</a>`).join('');
-  if ($('nav').innerHTML !== h) $('nav').innerHTML = h;
-  const al = `${ic('bell')}${n ? `<span class="badge">${n}</span>` : ''}`;
-  if ($('tbAlerts').innerHTML !== al) $('tbAlerts').innerHTML = al;
-  $('tbAlerts').classList.toggle('hot', !!n);
-  const me = `${avatar(ME.full_name)}<span class="tx"><span class="nm ellip">${esc(ME.full_name.split(' ')[0])}</span></span><svg class="ud" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>`;
-  if ($('meBtn').innerHTML !== me) $('meBtn').innerHTML = me;
+  const title = app ? (k === 'settings' && A.settings ? ((A.settings.menu.find((m) => m[1] === key) || A.settings.menu.find((m) => key.startsWith(m[1])) || ['Settings'])[0]) : app.n) : parts()[0] === 'account' ? 'My account' : 'Home';
+  const pb = `<span class="pcr">${esc(S && S.site || 'CamGuard')}</span><span class="psl">/</span><b class="pti">${k === 'settings' ? 'Settings / ' : ''}${esc(title)}</b>
+    <nav class="ptabs" aria-label="Section">${menu.map(([l, r]) => `<a href="${r}" class="${sel && sel[1] === r ? 'on' : ''}">${l}</a>`).join('')}</nav><span class="grow"></span>
+    ${n ? `<a class="palert" href="#live"><i></i>${plural(n, 'open alert')}</a>` : '<span class="pok"><i></i>All clear</span>'}
+    <a class="pbell${n ? ' hot' : ''}" href="#live" title="Open the console">${ic('bell')}</a><span class="pclock"><b id="pClock" class="tnum">${hhmm(Date.now() / 1000)}</b><small>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small></span>`;
+  if ($('pbar').innerHTML !== pb) $('pbar').innerHTML = pb;
   document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
 }
+setInterval(() => { const e = $('pClock'); if (e) e.textContent = hhmm(Date.now() / 1000); }, 15000);
 async function route() {
   if (!ME) return;
   const p = parts(), key = p.join('/');
@@ -487,6 +512,8 @@ PAGES.wall = function () {
   const onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
   let h = `<div class="top"><div><h1>Cameras</h1><div class="sub">Every camera, live. A coloured ring means it needs a look.</div></div>
     <div class="acts">${can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : ''}</div></div>`;
+  const zn = cams.reduce((a, c) => a + (c.zones || []).length + (c.lines || []).length, 0);
+  h += cams.length ? statStrip([['Live', `${online} of ${cams.length}`, cams.length - online ? `${cams.length - online} offline` : 'all live', '#4ADE80', 'cam'], ['Needs a look', issues.length, issues.length ? issues.map((c) => c.name).slice(0, 2).join(', ') : 'nothing', issues.length ? '#FF5F56' : '#4ADE80', 'alert'], ['Zones and lines', zn, `on ${cams.filter((c) => (c.zones || []).length + (c.lines || []).length).length} cameras`, '#F5A631', 'map'], ['Guards on duty', onShift.length, `${GUARDS.length} in total`, '#5AA9FF', 'people']]) : '';
   let wall;
   if (!cams.length) wall = `<div class="card">${emptyState('cam', 'No cameras yet', 'Connect a CCTV stream (rtsp://...), a webcam (0) or upload a recorded clip. Each camera learns its normal view in about five seconds. Add a desk camera to turn on Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
   else {
@@ -500,14 +527,60 @@ PAGES.wall = function () {
   return h + wall;
 };
 
-/* ---------- Home: the app launcher ---------- */
+/* ---------- Home: live alert banner, trends, site map, tonight, on duty ---------- */
 LIVE.add('home');
+function spark(vals, col, w = 88, h = 32) {
+  const v = vals.length > 1 ? vals : [0, 0], mx = Math.max(...v), mn = Math.min(...v), n = v.length;
+  const xy = v.map((p, i) => [i * w / (n - 1), h - 3 - (mx === mn ? .5 : (p - mn) / (mx - mn)) * (h - 6)]);
+  const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '), id = 'sp' + col.replace(/\W/g, '');
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs><polygon points="0,${h} ${line} ${w},${h}" fill="url(#${id})"/><polyline points="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${xy[n - 1][0].toFixed(1)}" cy="${xy[n - 1][1].toFixed(1)}" r="3" fill="${col}"/></svg>`;
+}
+function statStrip(items) { return `<div class="stats">${items.map(([t, v, note, col, icon]) => `<div class="stat"><span class="si" style="--c:${col}">${ic(icon)}</span><span style="min-width:0"><span class="st">${t}</span><b class="tnum">${v}</b><small class="ellip">${note || ''}</small></span></div>`).join('')}</div>`; }
+function kpi(t, v, note, good, vals, col) { return `<div class="kpi"><div class="kh"><span>${t}</span>${note ? `<em class="${good ? 'g' : 'b'}">${note}</em>` : ''}</div><div class="kv"><b class="tnum">${v}</b>${vals ? spark(vals, col) : ''}</div></div>`; }
+function homeStats() {
+  const now = Date.now() / 1000, inc = S.incidents;
+  const buckets = (from, step, n, f) => Array.from({ length: n }, (_, k) => inc.filter((i) => i.t >= from + k * step && i.t < from + (k + 1) * step && (!f || f(i))).length);
+  const day = inc.filter((i) => now - i.t < 86400), prevDay = inc.filter((i) => now - i.t >= 86400 && now - i.t < 172800);
+  const scene = inc.filter((i) => i.response && i.response.t && i.response.t.on_scene).map((i) => [i.t, i.response.t.on_scene - i.response.t.detected]);
+  const avgScene = scene.length ? scene.reduce((a, x) => a + x[1], 0) / scene.length : null;
+  const decided = inc.filter((i) => verdictOf(i)), normal = decided.filter((i) => verdictOf(i)[1] === 'ok');
+  const fa = decided.length ? Math.round(100 * normal.length / decided.length) : null;
+  const online = S.cams.filter((c) => c.state !== 'offline').length;
+  return { day: day.length, dayDelta: day.length - prevDay.length, dayVals: buckets(now - 86400, 10800, 8), avgScene, sceneVals: scene.slice(-8).map((x) => x[1]), fa, faVals: [0, 1, 2, 3, 4, 5, 6].map((d) => { const x = decided.filter((i) => i.t < now - (6 - d) * 86400); return x.length ? 100 * x.filter((i) => verdictOf(i)[1] === 'ok').length / x.length : 0; }), online, total: S.cams.length };
+}
 PAGES.home = function () {
-  const n = consoleList().length, hr = new Date().getHours();
-  const hello = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
-  return `<div class="home"><div class="hello"><h1>${hello}, ${esc(ME.full_name.split(' ')[0])}</h1>
-    <a class="hstat ${n ? 'bad' : 'ok'}" href="${n ? '#live' : '#wall'}"><span class="d"></span>${n ? `${plural(n, 'alert')} need attention. Open the console` : `All clear at ${esc(S.site || 'your site')}`}<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
-    <div class="apps">${appsList().map((a) => `<a class="appi" href="${a.go}"><span class="ico" style="--g1:${a.g[0]};--g2:${a.g[1]}">${ic(a.i)}${a.badge ? `<span class="badge">${a.badge}</span>` : ''}</span><span class="nm">${a.n}</span><span class="dd">${a.d}</span></a>`).join('')}</div></div>`;
+  const list = consoleList(), f = list[0], hr = new Date().getHours(), st = homeStats(), cams = S.cams;
+  const hello = hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
+  const jobOf = (g) => list.find((i) => i.response && i.response.guard && i.response.guard.id === g.id);
+  let hero;
+  if (f) {
+    const cam = camById(f.cam), r = f.response;
+    hero = `<section class="hero bad"><div class="hm">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : ''}</div><div class="hs"></div>
+      <span class="hlive"><i></i>${f.has_snap ? 'SNAPSHOT' : 'LIVE'} · ${esc(f.cam_name)}</span>
+      <div class="hb"><div class="row-flex" style="gap:8px"><span class="chip bad">${verdictOf(f) ? esc(verdictOf(f)[0]) : 'Needs your decision'}</span><span class="small" style="color:#d9b8b5">${since(f.t)} ago</span></div>
+      <h2>${esc(shortTitle(f))}</h2><p>${esc(f.cam_name)}${r ? ' · ' + respLine(f) : ''}</p><span class="grow"></span>
+      <div class="row-flex" style="gap:10px;flex-wrap:wrap"><a class="btn primary" href="#live" onclick="FOCUS=${f.id}">Open in console</a>${r && r.guard && r.guard.phone ? `<a class="btn glass" href="tel:${esc(r.guard.phone)}">${ic('phone')}Call ${esc(r.guard.name.split(' ')[0])}</a>` : ''}${list.length > 1 ? `<span class="small" style="color:#a99">+${plural(list.length - 1, 'more open alert')}</span>` : ''}</div></div></section>`;
+  } else {
+    hero = `<section class="hero ok"><div class="hb"><div class="row-flex" style="gap:8px"><span class="chip ok">All clear</span></div><h2>Nothing needs you right now</h2><p>${st.online} of ${st.total} cameras watching · ${plural(onShift.length, 'guard')} on duty. New alerts appear here and in the console, with a sound.</p><span class="grow"></span>
+      <div class="row-flex" style="gap:10px"><a class="btn primary" href="#live">Open the console</a><a class="btn glass" href="#sim">Start a drill</a></div></div>
+      ${cams.length ? `<div class="hmz">${cams.slice(0, 4).map((c) => `<a href="#camera/${esc(c.id)}">${vid(c.id)}<span>${esc(c.name)}</span></a>`).join('')}</div>` : ''}</section>`;
+  }
+  const d = st.dayDelta;
+  const kpis = kpi('Alerts, last 24 h', st.day, d ? (d < 0 ? '↓ ' : '↑ ') + Math.abs(d) : '', d <= 0, st.dayVals, '#F5A631')
+    + kpi('Avg time to scene', st.avgScene == null ? '–' : mmss(st.avgScene), st.avgScene == null ? 'no data yet' : '', true, st.sceneVals.length > 1 ? st.sceneVals : null, '#5AA9FF')
+    + kpi('False alarms', st.fa == null ? '–' : st.fa + '%', st.fa == null ? 'no verdicts yet' : '', true, st.fa == null ? null : st.faVals, '#B18CFF')
+    + kpi('Cameras live', `${st.online}/${st.total}`, st.online === st.total ? 'all live' : `${st.total - st.online} down`, st.online === st.total, null, '#4ADE80').replace('</div></div>', `<span class="kbar"><i style="width:${st.total ? 100 * st.online / st.total : 0}%"></i></span></div></div>`);
+  const feed = S.incidents.slice().sort((a, b) => b.t - a.t).slice(0, 5).map((i) => { const v = verdictOf(i), c = v ? (v[1] === 'ok' ? 'ok' : 'bad') : lvl(i.level)[1]; return `<a class="fd" href="#incident/${i.id}"><span class="tm tnum">${hhmm(i.t)}</span><i style="background:var(--${c})"></i><span class="grow" style="min-width:0"><b class="ellip">${esc(shortTitle(i))}</b><small class="ellip">${esc(i.cam_name)} · ${v ? esc(v[0]) : i.response ? respLine(i) : 'Waiting for a decision'}</small></span></a>`; }).join('');
+  const guards = (GUARDS.length ? GUARDS.slice(0, 6) : []).map((g) => { const j = jobOf(g), on = (g.status || 'On shift') === 'On shift', c = j ? 'warn' : on ? 'ok' : 'idle'; return `<div class="gr">${avatar(g.name)}<span class="sd" style="background:var(--${c})"></span><span class="grow" style="min-width:0"><b class="ellip">${esc(g.name)}</b><small style="color:var(--${c})">${j ? esc(STAGES[stageIdx(j.response)][1]) + ' · ' + esc(j.cam_name) : esc(g.status || 'On shift')}</small></span>${g.phone ? `<a class="ib" href="tel:${esc(g.phone)}" title="Call ${esc(g.name)}">${ic('phone')}</a>` : ''}</div>`; }).join('') || `<div class="small muted">No guards added yet.${isAdmin() ? ' <a href="#setup/people">Add guards</a>' : ''}</div>`;
+  const issues = cams.filter((c) => c.state === 'offline' || c.state === 'tamper' || c.state === 'warn');
+  const sys = [['Recording', `${st.online} of ${st.total} cameras`, st.online === st.total], ['Needs a look', issues.length ? issues.map((c) => c.name).join(', ') : 'Nothing', !issues.length], ['Phone alerts', S.telegram ? 'On' : 'Not set up', !!S.telegram], ['Evidence log', 'Sealed and chained', true]];
+  return `<div class="hm2"><div class="hmain">
+    <div class="hhead"><div><div class="small muted">${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} · ${esc(S.site || '')}</div><h1>${hello}, ${esc(ME.full_name.split(' ')[0])}</h1></div><span class="grow"></span><a class="btn" href="#sim">Start a drill</a><a class="btn primary" href="#live">Open console</a></div>
+    ${hero}<div class="kpis">${kpis}</div>
+    <div class="hgrid"><div class="gcard"><div class="gh"><b>Site map</b><span class="grow"></span><span class="lgd"><i style="background:var(--bad)"></i>Alert<i style="background:var(--warn)"></i>Needs a look<i style="background:var(--ok)"></i>Quiet</span></div>${siteMap(f && f.cam, true)}</div>
+    <div class="gcard"><div class="gh"><b>Latest activity</b><span class="grow"></span>${can('audit') ? '<a href="#cases" class="small">All cases</a>' : ''}</div>${feed || '<div class="small muted">Nothing has happened yet.</div>'}</div></div></div>
+    <aside class="hrail"><div class="sec-t">On duty · ${onShift.length}</div>${guards}<div class="sec-t" style="margin-top:22px">System</div>${sys.map(([k, v, ok]) => `<div class="sy"><span>${k}</span><b style="color:var(--${ok ? 'ok' : 'warn'})" class="ellip">${esc(v)}</b></div>`).join('')}</aside></div>`;
 };
 
 /* ---------- Operator console: queue, focused alert, site map (exception-based, after Avigilon FoA, Genetec, Verkada) ---------- */
@@ -534,38 +607,47 @@ function siteMap(focusCam, small) {
     return `<a class="pin ${st}${c.id === focusCam ? ' foc' : ''}" style="left:${x * 100}%;top:${y * 100}%" href="#camera/${esc(c.id)}" title="${esc(c.name)}"><i></i><span>${esc(c.name)}</span></a>`;
   }).join('')}</div>`;
 }
+let CXF = 'all';
+function vstep(i) {
+  const r = i.response; if (!r) return '';
+  const cur = stageIdx(r), T = r.t || {}, rows = [['detected', 'Detected'], ['dispatched', r.guard ? esc(r.guard.name) + ' alerted' : 'Guard alerted'], ['acknowledged', 'On the way'], ['on_scene', 'On scene, then verdict']];
+  return `<ol class="vst">${rows.map(([k, l], n) => { const done = n <= cur && T[k], now = n === cur + 1 && !r.closed; return `<li class="${done ? 'done' : now ? 'now' + (r.overdue ? ' late' : '') : ''}"><span class="b">${done ? ic('check') : ''}</span><span class="grow">${now ? `<b>${l}</b>` : l}</span><span class="t tnum">${done ? (n ? '+' + mmss(T[k] - T.detected) : hms(T[k])) : now ? since(T[STAGES[cur][0]] || T.detected) : ''}</span></li>`; }).join('')}</ol>`;
+}
 PAGES.live = function () {
   const list = consoleList(), cams = S.cams, online = cams.filter((c) => c.state !== 'offline').length;
   if (!list.find((i) => i.id === FOCUS)) FOCUS = list.length ? list[0].id : null;
-  const f = list.find((i) => i.id === FOCUS), onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
+  const f = list.find((i) => i.id === FOCUS), k = list.indexOf(f), onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
+  const hot = new Map(list.map((i) => [i.cam, i]));
   const issues = cams.filter((c) => c.state === 'offline' || c.state === 'tamper' || c.state === 'warn');
-  const status = list.length ? `<span class="cx-st bad"><span class="d"></span>${plural(list.length, 'alert')} need attention</span>` : `<span class="cx-st ok"><span class="d"></span>All clear</span>`;
-  let h = `<div class="cx"><header class="cx-top"><div class="grow" style="min-width:0"><div class="cx-site ellip">${esc(S.site || 'CamGuard')}</div><div class="small muted">${esc(S.profile_label || '')} · Operator console</div></div>
-    ${status}<div class="cx-kpi"><b class="tnum">${online}/${cams.length}</b><span>cameras live</span></div><div class="cx-kpi"><b class="tnum">${onShift.length}</b><span>guards on duty</span></div><div class="cx-kpi"><b class="tnum" id="cxClock">${hhmm(Date.now() / 1000)}</b><span>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</span></div></header>`;
-  // left: queue
-  const q = `<aside class="cx-q"><div class="cx-h"><b>Alerts</b><span class="chip">${list.length}</span><span class="grow"></span>${list.length > 1 ? '<span class="kbd">J</span><span class="kbd">K</span>' : ''}</div>
-    ${list.length ? `<div class="tks">${list.map((i) => ticket(i, i.id === FOCUS)).join('')}</div>` : `<div class="cx-empty">${ic('shield')}<b>Nothing to do</b><span>New alerts land here with a sound, most urgent first.</span></div>`}
-    <a class="cx-more" href="#response">Past alerts and response times</a></aside>`;
-  // centre: focused alert or all-clear
-  let c;
+  const shown = CXF === 'issues' ? cams.filter((c) => hot.has(c.id) || issues.includes(c)) : cams;
+  const cols = Math.min(wallCols, 4);
+  const tiles = shown.map((c) => { const i = hot.get(c.id), bad = c.state === 'offline' || c.state === 'tamper';
+    return `<a class="cvt${i ? ' hot' : list.length ? ' dim' : ''}${i && i.id === FOCUS ? ' foc' : ''}${bad ? ' bad' : ''}" ${i ? `href="javascript:void 0" onclick="focusInc(${i.id})"` : `href="#camera/${esc(c.id)}"`}>${vid(c.id)}${i ? `<span class="tag">ALERT · ${esc(shortTitle(i))}</span>` : bad ? `<span class="tag w">${esc(camState(c)[0])}</span>` : ''}<span class="nm"><b class="ellip">${esc(c.name)}</b><i style="background:var(--${bad ? 'bad' : c.state === 'warn' ? 'warn' : 'ok'})"></i></span></a>`; }).join('');
+  let dr;
   if (f) {
     const r = f.response, v = verdictOf(f), late = lateText(r), [lt, lc] = lvl(f.level), cam = camById(f.cam);
-    c = `<section class="cx-f"><div class="row-flex" style="gap:8px;flex-wrap:wrap"><span class="chip ${lc}">${lt}</span><span class="chip">${ic(kind(f.kind)[1])}${esc(kind(f.kind)[0])}</span>${late ? `<span class="chip bad">${ic('alert')}${esc(late)}</span>` : ''}<span class="grow"></span><span class="small muted">${hms(f.t)} · ${since(f.t)} ago</span></div>
-      <h2 class="cx-title">${esc(shortTitle(f))}</h2><div class="small muted" style="margin-top:-6px">${esc(f.cam_name)}</div>
-      <div class="cx-media">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : `<div class="vid"><div class="ph">${ic(kind(f.kind)[1])}</div></div>`}</div>
-      <div class="why">${ic('scan')}<div><b>Why this alert</b><div>${esc(f.detail || 'Raised by the AI checks on this camera.')}</div></div></div>
-      ${r ? `<div class="cx-track">${track(f)}</div><div class="who">${r.guard ? avatar(r.guard.name) : ic('alert')}<span class="grow">${respLine(f)}</span>${r.guard && r.guard.phone ? `<a class="btn small" href="tel:${esc(r.guard.phone)}">${ic('phone')}Call</a>` : ''}</div>` : ''}
-      ${!v && can('decide') ? `<div class="big-choice"><button class="btn bad" onclick="askReal(${f.id})">${ic('siren')}Real incident<small>Key R</small></button><button class="btn" onclick="askNormal(${f.id})">${ic('check')}Normal activity<small>Key N</small></button></div>`
-        : v && v[1] === 'bad' && r && !r.closed && can('decide') ? `<button class="btn primary" onclick="askClose(${f.id})">${ic('folder')}Close the incident</button>` : ''}
-      <a class="small" href="#incident/${f.id}">Open full details, clip and history</a></section>`;
+    dr = `<div class="dh"><i class="pd"></i><b>Alert ${k + 1} of ${list.length}</b><span class="grow"></span>${list.length > 1 ? `<button class="ib" onclick="focusInc(${list[(k - 1 + list.length) % list.length].id})" title="Previous (K)">${ic('back')}</button><button class="ib" style="transform:scaleX(-1)" onclick="focusInc(${list[(k + 1) % list.length].id})" title="Next (J)">${ic('back')}</button>` : ''}</div>
+      <div class="db"><div class="dmed">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : `<div class="vid"><div class="ph">${ic(kind(f.kind)[1])}</div></div>`}<span class="rp">${f.has_snap ? 'REPLAY' : 'LIVE'}</span></div>
+      <div class="row-flex" style="gap:6px;flex-wrap:wrap"><span class="chip ${lc}">${lt}</span><span class="chip">${esc(kind(f.kind)[0])}</span>${late ? `<span class="chip bad">${esc(late)}</span>` : ''}</div>
+      <div><h2 class="dt">${esc(shortTitle(f))}</h2><div class="small muted">${esc(f.cam_name)} · ${hhmm(f.t)} · ${since(f.t)} ago</div></div>
+      <p class="dw">${esc(f.detail || 'Raised by the AI checks on this camera.')}</p>
+      ${vstep(f)}
+      ${r && r.guard ? `<div class="gcrd">${avatar(r.guard.name)}<span class="grow" style="min-width:0"><b class="ellip">${esc(r.guard.name)}</b><small>${respLine(f)}</small></span>${r.guard.phone ? `<a class="btn small" href="tel:${esc(r.guard.phone)}">${ic('phone')}Call</a>` : ''}</div>` : ''}
+      <span class="grow"></span>
+      ${!v && can('decide') ? `<div class="dch"><button class="btn bad" onclick="askReal(${f.id})">Real incident<small>R</small></button><button class="btn" onclick="askNormal(${f.id})">Normal activity<small>N</small></button></div>`
+        : v && v[1] === 'bad' && r && !r.closed && can('decide') ? `<button class="btn primary block" onclick="askClose(${f.id})">${ic('folder')}Close the incident</button>` : ''}
+      <a class="small" href="#incident/${f.id}" style="text-align:center">Full details, clip and history</a></div>`;
   } else {
-    c = `<section class="cx-f"><div class="cx-clear">${ic('shield')}<div><h2>All clear</h2><div class="muted">${online} of ${cams.length} cameras watching · ${plural(onShift.length, 'guard')} on duty${issues.length ? ` · <b style="color:var(--warn)">${plural(issues.length, 'camera')} need a look</b>` : ''}</div></div></div>
-      ${cams.length ? `<div class="mosaic">${cams.map((cm) => `<a class="mz${cm.state === 'offline' || cm.state === 'tamper' ? ' warn' : ''}" href="#camera/${esc(cm.id)}">${vid(cm.id)}<span class="ellip">${esc(cm.name)}</span></a>`).join('')}</div>` : `<div class="cx-empty">${ic('cam')}<b>No cameras yet</b>${isAdmin() ? '<a href="#setup/cameras">Add the first camera</a>' : ''}</div>`}</section>`;
+    dr = `<div class="dh"><i class="pd ok"></i><b>All clear</b></div><div class="db"><div class="dclr">${ic('shield')}<h2>Nothing needs you</h2><p class="small muted">${online} of ${cams.length} cameras watching. New alerts slide in here with a sound, most urgent first.</p></div>
+      <div class="sec-t">On duty · ${onShift.length}</div>${onShift.slice(0, 6).map((g) => `<div class="gr">${avatar(g.name)}<span class="grow" style="min-width:0"><b class="ellip">${esc(g.name)}</b><small>${esc(g.zone || g.title || 'On shift')}</small></span>${g.phone ? `<a class="ib" href="tel:${esc(g.phone)}">${ic('phone')}</a>` : ''}</div>`).join('') || '<div class="small muted">No guards on shift.</div>'}
+      ${issues.length ? `<div class="sec-t" style="margin-top:12px">Needs a look</div>${issues.map((c) => `<a class="gr" href="#camera/${esc(c.id)}">${ic('cam')}<span class="grow ellip">${esc(c.name)}</span><span class="chip warn">${esc(camState(c)[0])}</span></a>`).join('')}` : ''}</div>`;
   }
-  // right: map, guards
-  const side = `<aside class="cx-s"><div class="cx-card"><div class="cx-h"><b>Site map</b></div>${siteMap(f && f.cam)}</div>
-    <div class="cx-card"><div class="cx-h"><b>Guards</b><span class="chip">${onShift.length} on duty</span></div>${GUARDS.length ? GUARDS.slice(0, 8).map((g) => { const job = list.find((i) => i.response && i.response.guard && i.response.guard.id === g.id); return `<div class="gd">${avatar(g.name)}<span class="grow ellip"><b>${esc(g.name)}</b><br><span class="small muted">${job ? esc(STAGES[stageIdx(job.response)][1]) + ' · ' + esc(job.cam_name) : esc(g.status || 'On shift')}</span></span>${g.phone ? `<a class="btn small ghost" href="tel:${esc(g.phone)}" title="Call">${ic('phone')}</a>` : ''}</div>`; }).join('') : '<div class="small muted" style="padding:8px 2px">No guards added yet.</div>'}</div></aside>`;
-  return h + `<div class="cx-grid">${q}${c}${side}</div></div>`;
+  const wallH = `<div class="cvh"><b>All cameras</b><span class="muted small">${esc(S.site || '')} · ${cams.length}</span><span class="grow"></span>
+    <div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['issues', 'Alerts and issues']].map(([x, l]) => `<button class="${CXF === x ? 'on' : ''}" onclick="CXF='${x}';rerender()">${l}</button>`).join('')}</div>
+    <div class="seg" role="group" aria-label="Layout">${[2, 3, 4].map((n) => `<button class="${cols === n ? 'on' : ''}" onclick="setCols(${n})">${n}×${n}</button>`).join('')}</div></div>`;
+  const wall = cams.length ? `<div class="cvg" style="--cols:${cols}">${tiles}</div>` : `<div class="cx-empty">${ic('cam')}<b>No cameras yet</b>${isAdmin() ? '<a href="#setup/cameras">Add the first camera</a>' : ''}</div>`;
+  const foot = `<footer class="cvf">${list.length ? `<span><i style="background:var(--bad)"></i>${plural(list.length, 'open alert')}</span>${list.filter((i) => i.id !== FOCUS).slice(0, 3).map((i) => `<a href="javascript:void 0" onclick="focusInc(${i.id})">${esc(shortTitle(i))} · ${esc(i.cam_name)} · ${since(i.t)}</a>`).join('')}` : `<span><i style="background:var(--ok)"></i>All clear</span>`}<span class="grow"></span><span>${online} of ${cams.length} cameras live · ${plural(onShift.length, 'guard')} on duty</span>${list.length > 1 ? '<span><span class="kbd">J</span> <span class="kbd">K</span> move · <span class="kbd">R</span> <span class="kbd">N</span> decide</span>' : ''}</footer>`;
+  return `<div class="cv"><section class="cvw">${wallH}${wall}</section><aside class="cvd${f ? ' alert' : ''}">${dr}</aside>${foot}</div>`;
 };
 setInterval(() => { const e = $('cxClock'); if (e) e.textContent = hhmm(Date.now() / 1000); }, 15000);
 addEventListener('keydown', (e) => {

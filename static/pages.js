@@ -144,10 +144,12 @@ let CASES = null, CASE = null, AUDIT = null, auditKind = 'all', auditShow = 80;
 ONROUTE.cases = async () => { CASES = null; const c = await api('/api/cases'); CASES = Array.isArray(c) ? c : []; rerender(); };
 ONROUTE.log = async () => { AUDIT = null; auditShow = 80; AUDIT = await api('/api/audit'); rerender(); };
 ONROUTE.case = async (id) => { CASE = null; CASE = await api('/api/cases/' + id); rerender(); };
-const caseTabs = (on) => `<nav class="tabs"><a href="#cases" class="${on === 'cases' ? 'on' : ''}">Cases</a><a href="#log" class="${on === 'log' ? 'on' : ''}">Evidence log</a></nav>`;
+const caseTabs = () => '';
 PAGES.cases = function () {
   let h = `<div class="top"><div><h1>Cases</h1><div class="sub">Every confirmed alert becomes a case with its clip, timeline, notes and a draft report.</div></div></div>` + caseTabs('cases');
   if (!CASES) return h + '<div class="skeleton" style="height:240px"></div>';
+  const inc = S.incidents, real = inc.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'bad').length, norm = inc.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'ok').length;
+  h += statStrip([['Cases', CASES.length, `${CASES.filter((c) => c.status === 'open').length} open`, '#B18CFF', 'folder'], ['Real incidents', real, 'confirmed by a person', '#FF5F56', 'siren'], ['Normal activity', norm, 'false alarms closed', '#4ADE80', 'check'], ['Evidence', 'Chained', 'every record hash-linked', '#5AA9FF', 'shield']]);
   if (!CASES.length) return h + `<div class="card">${emptyState('folder', 'No cases yet', 'When a supervisor confirms an alert, its case opens here automatically.')}</div>`;
   return h + `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Case</th><th>Type</th><th>Grade</th><th>Camera</th><th>Opened</th><th>Notes</th><th>Status</th></tr></thead><tbody>
     ${CASES.map((c) => `<tr class="click" onclick="location.hash='#case/${c.id}'"><td><b>#${c.id} ${esc(c.title)}</b></td><td>${esc(kind(c.kind)[0])}</td><td>${grade(c.level)}</td><td>${esc(c.cam_name)}</td><td class="small muted">${dateTime(c.opened)} by ${esc(c.opened_by)}</td><td class="tnum">${c.notes.length}</td><td><span class="chip ${c.status === 'open' ? 'warn' : 'ok'}">${c.status === 'open' ? 'Open' : 'Closed'}</span></td></tr>`).join('')}</tbody></table></div>`;
@@ -306,7 +308,8 @@ async function importSetup(file) {
 }
 const sec = (t, sub) => `<div style="margin:26px 0 10px"><h2 style="font-size:17px;font-weight:800">${t}</h2>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
 function setupPeopleAll() {
-  return sec(solo() ? 'Guard' : 'Guards', solo() ? 'Every alert goes to this guard.' : 'The people who get sent when something happens. Each guard covers some cameras.').replace('margin:26px 0 10px', 'margin:4px 0 10px') + setupPeople() +
+  const on = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift').length, covered = new Set(GUARDS.flatMap((g) => g.cams || [])).size;
+  return statStrip([['On shift', on, `of ${GUARDS.length} guards`, '#4ADE80', 'people'], ['Cameras covered', `${covered} of ${S.cams.length}`, covered < S.cams.length ? 'some have no guard' : 'every camera has a guard', covered < S.cams.length ? '#F5A631' : '#4ADE80', 'cam'], ['Sign-in accounts', USERS ? USERS.length : '…', 'people who can open the app', '#5AA9FF', 'user'], ['Phones linked', GUARDS.filter((g) => g.username).length, 'guards with the phone app', '#B18CFF', 'phone']]) + sec(solo() ? 'Guard' : 'Guards', solo() ? 'Every alert goes to this guard.' : 'The people who get sent when something happens. Each guard covers some cameras.').replace('margin:26px 0 10px', 'margin:4px 0 10px') + setupPeople() +
     (can('users') ? sec('Sign-in accounts', 'Who can open this app. Give each guard an account so they can use the phone app.') + setupAccounts() : '');
 }
 function setupSiteAll() {
