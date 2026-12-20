@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CamGuard duty officer</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<script>try{const t=localStorage.cg_theme;if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>.m{max-width:560px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:14px}.big{font-size:26px;font-weight:800;line-height:1.2}</style>
+</head>
+<body>
+<div class="m" id="app"><div class="skeleton" style="height:60px"></div></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
+const LV = { confirmed: 'bad', likely: 'warn', possible: 'info' };
+async function load() {
+  const r = await fetch('/api/state');
+  if (r.status === 401) { $('app').innerHTML = '<div class="card pad"><b>Please sign in</b><p class="muted small" style="margin:6px 0 12px">Sign in once in the full app on this phone, then come back.</p><a class="btn primary" href="/">Open the app</a></div>'; return; }
+  const s = await r.json(), site = await (await fetch('/api/site')).json(), st = await (await fetch('/api/staffwatch')).json();
+  const pend = s.incidents.filter((i) => i.status === 'pending_confirm'), conf = s.incidents.filter((i) => (i.status === 'confirmed' || i.status === 'escalating') && Date.now() / 1000 - i.t < 86400);
+  const off = s.cams.filter((c) => c.state === 'offline' || c.state === 'tamper'), desksBad = (st.desks || []).filter((d) => d.state !== 'attentive' && d.state !== 'starting');
+  const calm = !pend.length && !conf.length && !off.length;
+  $('app').innerHTML = `<div class="row-flex"><b class="grow">${esc(s.site)}</b><span class="chip">${esc(s.profile_label)}</span></div>
+    <div class="card pad"><div class="big" style="color:var(--${calm ? 'ok' : conf.length ? 'bad' : 'warn'})">${calm ? 'All calm' : conf.length ? conf.length + ' confirmed alert' + (conf.length > 1 ? 's' : '') + ' today' : pend.length ? pend.length + ' alert' + (pend.length > 1 ? 's' : '') + ' being checked' : 'A camera needs a look'}</div>
+      <p class="muted small" style="margin-top:4px">Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}</p></div>
+    <div class="stats"><div class="stat"><div class="l">Cameras online</div><div class="n">${s.cams.length - s.cams.filter((c) => c.state === 'offline').length}/${s.cams.length}</div></div><div class="stat"><div class="l">Control room</div><div class="n" style="color:var(--${desksBad.length ? 'warn' : 'ok'})">${(st.desks || []).length ? desksBad.length ? desksBad.length + ' not attentive' : 'Attentive' : '—'}</div></div></div>
+    ${[...pend, ...conf].length ? `<div class="card"><div class="card-h"><h2>Alerts</h2></div><div class="list">${[...pend, ...conf].slice(0, 8).map((i) => `<a class="item" href="/#incident/${i.id}"><span class="dot" style="color:var(--${LV[i.level] || 'idle'})"></span><span class="grow"><span class="t">${esc(i.title)}</span><br><span class="s">${esc(i.status === 'pending_confirm' ? 'Being checked' : 'Confirmed' + (i.acked_by ? ', ' + i.acked_by + ' has it' : ''))} · ${ago(i.t)}</span></span></a>`).join('')}</div></div>` : ''}
+    ${off.length ? `<div class="banner warn">${off.map((c) => esc(c.name) + ': ' + esc(c.text)).join('<br>')}</div>` : ''}
+    ${site.duty_phone ? `<a class="btn sun big block" href="tel:${esc(site.duty_phone.replace(/\s/g, ''))}">Call the control room</a>` : '<p class="small muted">Set the duty officer phone in Setup to get a one-tap call here.</p>'}
+    <a class="btn block" href="/">Open the full app</a>`;
+}
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>

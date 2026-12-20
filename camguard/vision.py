@@ -1,0 +1,79 @@
+"""Shared vision helpers: lazy YOLO loading, face blur, zone geometry.
+Every model is optional. If ultralytics or a weight file is missing the feature reports itself as unavailable
+instead of crashing the camera thread."""
+import os, threading
+import cv2
+import numpy as np
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_HAAR = cv2.data.haarcascades if hasattr(cv2, "data") else ""
+_face = cv2.CascadeClassifier(os.path.join(_HAAR, "haarcascade_frontalface_default.xml"))
+_profile = cv2.CascadeClassifier(os.path.join(_HAAR, "haarcascade_profileface.xml"))
+_eye = cv2.CascadeClassifier(os.path.join(_HAAR, "haarcascade_eye_tree_eyeglasses.xml"))
+_load_lock = threading.Lock()
+MODEL_ERR = {}
+
+
+def yolo(name):
+    """A NEW model instance (tracking keeps state inside the model, so every camera gets its own)."""
+    path = f"{BASE}/weights/{name}"
+    if not os.path.exists(path):
+        MODEL_ERR[name] = "weight file missing"; return None
+    try:
+        with _load_lock:
+            from ultralytics import YOLO
+            return YOLO(path)
+    except Exception as e:                       # ultralytics not installed or a broken weight
+        MODEL_ERR[name] = type(e).__name__; return None
+
+
+def faces(bgr):
+    g = cv2.equalizeHist(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY))
+    m = max(24, bgr.shape[1] // 30)
+    out = list(_face.detectMultiScale(g, 1.1, 4, minSize=(m, m)))
+    out += list(_profile.detectMultiScale(g, 1.1, 4, minSize=(m, m)))
+    return out
+
+
+def blur_faces(bgr, boxes=None):
+    """Pixelates every face found (or the boxes given). Used for clips and snapshots in the evidence vault."""
+    out = bgr.copy()
+    for (x, y, w, h) in (faces(bgr) if boxes is None else boxes):
+        x0, y0 = max(0, int(x - w * .15)), max(0, int(y - h * .2)); x1, y1 = min(out.shape[1], int(x + w * 1.15)), min(out.shape[0], int(y + h * 1.2))
+        roi = out[y0:y1, x0:x1]
+        if roi.size:
+            small = cv2.resize(roi, (max(1, roi.shape[1] // 12), max(1, roi.shape[0] // 12)))
+            out[y0:y1, x0:x1] = cv2.resize(small, (roi.shape[1], roi.shape[0]), interpolation=cv2.INTER_NEAREST)
+    return out
+
+
+def eyes_open(bgr, kp):
+    """kp: 17x3 pose keypoints. Looks for open eyes in the eye band. None if the face is not clear enough to judge."""
+    nose, le, re_ = kp[0], kp[1], kp[2]
+    if min(nose[2], le[2], re_[2]) < 0.5: return None
+    d = max(8.0, abs(float(le[0] - re_[0])))
+    cx, cy = (le[0] + re_[0]) / 2, (le[1] + re_[1]) / 2
+    x0, x1 = int(cx - d * 1.3), int(cx + d * 1.3); y0, y1 = int(cy - d * .8), int(cy + d * .7)
+    roi = bgr[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+    if roi.size == 0 or roi.shape[1] < 24: return None
+    g = cv2.equalizeHist(cv2.cvtColor(cv2.resize(roi, (120, int(120 * roi.shape[0] / roi.shape[1]) or 1)), cv2.COLOR_BGR2GRAY))
+    return len(_eye.detectMultiScale(g, 1.1, 3, minSize=(14, 14))) > 0
+
+
+def in_poly(pt, poly):
+    """pt (x, y) and poly [[x, y], ...] in the same units."""
+    if len(poly) < 3: return False
+    return cv2.pointPolygonTest(np.array(poly, np.float32), (float(pt[0]), float(pt[1])), False) >= 0
+
+
+def line_y_at(line, x):
+    """Height of a two-point line at x, or None if x is outside the line's span."""
+    (x1, y1), (x2, y2) = line
+    if x1 == x2 or not (min(x1, x2) <= x <= max(x1, x2)): return None
+    return y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+
+
+def in_window(start, end, hhmm):
+    """Is the time 'HH:MM' inside start-end? Handles windows over midnight like 22:00-06:00."""
+    if not start or not end: return True
+    return start <= hhmm < end if start <= end else (hhmm >= start or hhmm < end)

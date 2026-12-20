@@ -1,0 +1,555 @@
+/* CamGuard AI web app, part 1: core, shell, Command Center, incident detail.
+   Plain JavaScript, no build step. Talks to the FastAPI routes in app.py. Part 2 (pages.js) adds the other screens. */
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let ME = null, PERMS = [], ROLES = {}, S = null, GUARDS = [], STAFF = null;
+let lastHtml = '', lastRoute = '', wallCols = +(localStorage.cg_cols || 3), wallFilter = 'all';
+const can = (p) => PERMS.includes(p);
+const PAGES = {};            // name -> render function (pages.js adds more)
+const LIVE = new Set();      // pages that re-render when live data arrives
+const ONROUTE = {};          // name -> loader run when the route opens
+
+/* ---------- icons ---------- */
+const I = {
+  live: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/>',
+  cam: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>',
+  camOff: '<path d="M2 2l20 20"/><path d="M16 16v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m4 0h4a2 2 0 0 1 2 2v3l6-4v12"/>',
+  people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/>',
+  chain: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  alert: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6A2 2 0 0 0 22 18L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  eyeOff: '<path d="M17.9 17.9A10 10 0 0 1 12 20c-7 0-10-8-10-8a18 18 0 0 1 4.1-5.1M9.9 4.2A9 9 0 0 1 12 4c7 0 10 8 10 8a18 18 0 0 1-2.2 3.2M2 2l20 20"/>',
+  eye: '<path d="M2 12s3.5-8 10-8 10 8 10 8-3.5 8-10 8-10-8-10-8z"/><circle cx="12" cy="12" r="3"/>',
+  film: '<rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5"/>',
+  check: '<path d="M20 6L9 17l-5-5"/>',
+  x: '<path d="M18 6L6 18M6 6l12 12"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/>',
+  desk: '<circle cx="12" cy="6" r="3"/><path d="M6 21v-5a6 6 0 0 1 12 0v5M3 21h18"/>',
+  pulse: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  flow: '<rect x="3" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/><path d="M6.5 9v3a3 3 0 0 0 3 3h4.5"/>',
+  lab: '<path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>', pause: '<path d="M7 4v16M17 4v16"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  siren: '<path d="M7 18v-6a5 5 0 0 1 10 0v6"/><path d="M5 21h14M12 3v2M4.2 6.2l1.4 1.4M19.8 6.2l-1.4 1.4"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h6"/>',
+  map: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
+};
+const ic = (n, cls) => `<svg viewBox="0 0 24 24"${cls ? ` class="${cls}"` : ''} aria-hidden="true">${I[n] || I.alert}</svg>`;
+
+/* ---------- helpers ---------- */
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 4200); }
+function fd(o) { const f = new FormData(); for (const k in o) f.append(k, o[k]); return f; }
+async function api(u, o = {}) {
+  const r = await fetch(u, o);
+  if (r.status === 401 && ME) { ME = null; boot(); throw new Error('signed out'); }
+  let j = {}; try { j = await r.json(); } catch (e) { /* not json */ }
+  if (!r.ok && !j.error) j.error = (typeof j.detail === 'string' ? j.detail : '') || ('Server error ' + r.status);
+  return j;
+}
+const post = (u, o) => api(u, { method: 'POST', body: o instanceof FormData ? o : fd(o || {}) });
+const postJSON = (u, o) => api(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
+function ago(t) { const s = Math.max(0, Date.now() / 1000 - t); if (s < 45) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' d ago'; }
+const hhmm = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+const hms = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const dateTime = (t) => new Date(t * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+const dur = (s) => (s < 60 ? Math.round(s) + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h');
+const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const hue = (n) => 'c' + ([...String(n)].reduce((a, c) => a + c.charCodeAt(0), 0) % 5);
+const avatar = (n, cls = '') => `<span class="av ${hue(n)} ${cls}" aria-hidden="true">${esc(initials(n))}</span>`;
+const plural = (n, w, ws) => `${n} ${n === 1 ? w : (ws || w + 's')}`;
+const cap = (s) => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+function theme() { const r = document.documentElement; const t = r.dataset.theme === 'dark' ? 'light' : 'dark'; r.dataset.theme = t; try { localStorage.cg_theme = t; } catch (e) { /* private mode */ } }
+function reveal(id, b) { const i = $(id); i.type = i.type === 'password' ? 'text' : 'password'; b.textContent = i.type === 'password' ? 'Show' : 'Hide'; }
+function emptyState(icon, title, text, action) { return `<div class="empty"><div class="art">${ic(icon)}</div><b>${title}</b><p>${text}</p>${action || ''}</div>`; }
+const crumb = (href, label) => `<a class="crumb" href="${href}">${ic('back')}${esc(label)}</a>`;
+
+/* ---------- meaning of states. Colour code from Chapter 3: red confirmed, amber likely, blue possible ---------- */
+const LEVEL = { possible: ['Possible', 'info', 1], likely: ['Likely', 'warn', 2], confirmed: ['Confirmed', 'bad', 3] };
+const STATUS = { pending_confirm: ['Not checked yet', 'warn'], confirmed: ['Real incident', 'bad'], rejected: ['Normal activity', 'ok'], escalating: ['Real: backup alerted', 'bad'] };
+const KIND = {
+  camera_tamper: ['Camera tamper', 'eyeOff'], video_fake: ['Fake or replayed video', 'film'], camera_offline: ['Camera offline', 'camOff'],
+  robbery: ['Possible robbery', 'alert'], suspicious: ['Suspicious activity', 'scan'], staff: ['Control-room staff', 'desk'], duress: ['Silent duress', 'siren'], drill: ['Response drill', 'lab'],
+};
+const lvl = (l) => LEVEL[l] || [cap(l) || 'Signal', 'info', 1];
+const kind = (k) => KIND[k] || [cap(String(k || 'Alert').replace(/_/g, ' ')), 'alert'];
+const status = (s) => STATUS[s] || [cap(String(s || '').replace(/_/g, ' ')), ''];
+const grade = (l) => { const [, c, n] = lvl(l); return `<span class="grade" aria-label="${lvl(l)[0]}">${[1, 2, 3].map((i) => `<i style="${i <= n ? `background:var(--${c})` : ''}"></i>`).join('')}</span>`; };
+function camState(c) {
+  const map = { ok: 'ok', warn: 'warn', tamper: 'bad', offline: 'bad', connecting: '' };
+  return [cap(c.text || c.state), map[c.state] ?? ''];
+}
+const pending = () => (S ? S.incidents.filter((i) => i.status === 'pending_confirm' && !(i.response && i.response.closed)) : []);
+const camById = (id) => (S ? S.cams.find((c) => c.id === id) : null);
+const camByName = (n) => (S ? S.cams.find((c) => c.name === n) : null);
+const guardsFor = (camName) => GUARDS.filter((g) => (g.cams || []).includes(camName)).sort((a, b) => (a.status === 'On shift' ? -1 : 0) - (b.status === 'On shift' ? -1 : 0));
+const gStatus = (s) => (s === 'On shift' ? 'ok' : s === 'On break' ? 'warn' : '');
+function eventText(e) {
+  let s = String(e.text || '');
+  if (e.cam && s.startsWith(e.cam + ': ')) s = s.slice(e.cam.length + 2);
+  return cap(s);
+}
+
+/* ---------- live video and snapshots: one <img> per slot, kept between renders so streams never restart ---------- */
+const media = new Map();
+const SRC = { still: (id) => '/still/' + id + '?t=' + Date.now(), snap: (id) => '/snap/' + id, clip: (id, n) => `/clip/${id}/${n}`, frame: (id) => '/frame/' + id, report: (id) => `/api/cases/${id}/report`, page: (p) => '/' + p, ...(window.PV_SRC || {}) };
+const FPS_LIVE = 4;
+function liveImg(cam) {
+  /* Short requests for the newest picture, about 4 per second. An MJPEG stream would hold a connection open per
+     camera, and browsers allow only 6 per server, so a big wall would stall. */
+  const img = new Image(); img.alt = ''; img.decoding = 'async'; img.dead = false;
+  const next = (wait) => { clearTimeout(img.t); img.t = setTimeout(() => { if (!img.dead) img.src = SRC.still(cam); }, wait); };
+  img.onload = () => { img.style.visibility = ''; next(document.hidden ? 2000 : 1000 / FPS_LIVE); };
+  img.onerror = () => { img.style.visibility = 'hidden'; next(4000); };
+  img.src = SRC.still(cam);
+  img.kill = () => { img.dead = true; clearTimeout(img.t); img.removeAttribute('src'); };
+  return img;
+}
+function mountMedia(root) {
+  const used = new Set(), seen = {};
+  root.querySelectorAll('[data-cam],[data-snap]').forEach((box) => {
+    const snap = box.dataset.snap, cam = box.dataset.cam;
+    const base = snap ? 'snap:' + snap + (box.dataset.v || '') : 'cam:' + cam; seen[base] = (seen[base] || 0) + 1;
+    const key = base + '#' + seen[base]; used.add(key);
+    let img = media.get(key);
+    if (!img) {
+      if (snap) { img = new Image(); img.alt = ''; img.onerror = () => img.remove(); img.src = SRC.snap(snap) + (box.dataset.v ? '?v=' + box.dataset.v : ''); img.kill = () => {}; }
+      else img = liveImg(cam);
+      media.set(key, img);
+    }
+    box.prepend(img);
+  });
+  for (const [k, img] of media) if (!used.has(k)) { img.kill(); media.delete(k); }
+}
+function vid(camId, o = {}) {
+  const c = camById(camId), cls = 'vid' + (o.cls ? ' ' + o.cls : '');
+  if (!c && !o.snap) return `<div class="${cls}"><div class="ph">${ic('camOff')}${esc(o.missing || 'Not connected')}</div></div>`;
+  const attrs = o.snap ? ` data-snap="${o.snap}"${o.v ? ` data-v="${o.v}"` : ''}` : ` data-cam="${esc(c.id)}"`;
+  const off = !o.snap && c && c.state === 'offline' ? `<div class="ph">${ic('camOff')}No video</div>` : o.snap ? `<div class="ph">${ic('film')}</div>` : '';
+  return `<div class="${cls}"${attrs}>${off}${o.over || ''}</div>`;
+}
+
+/* ---------- password strength (same rules as the server) ---------- */
+const RULES = [['12 or more characters', (p) => p.length >= 12], ['lowercase letter', (p) => /[a-z]/.test(p)], ['uppercase letter', (p) => /[A-Z]/.test(p)], ['a number', (p) => /\d/.test(p)], ['a symbol', (p) => /[^A-Za-z0-9]/.test(p)], ['no common word', (p) => !/password|passw0rd|qwerty|letmein|admin|welcome|camguard|123456|abc123|iloveyou|pakistan|cust/i.test(p)], ['no 4 repeats in a row', (p) => !/(.)\1{3,}/.test(p)]];
+function meter(inp, bar, list, user) {
+  const p = $(inp).value, u = user ? ($(user)?.value || '') : '';
+  const res = RULES.map((r) => r[1](p)); const noUser = !(u.length >= 3 && p.toLowerCase().includes(u.toLowerCase()));
+  const ok = res.filter(Boolean).length + (noUser ? 0 : -1); const pct = Math.max(0, ok) / RULES.length * 100;
+  const b = $(bar); b.style.width = pct + '%'; b.style.background = pct < 50 ? 'var(--bad)' : pct < 100 ? 'var(--warn)' : 'var(--ok)';
+  $(list).innerHTML = RULES.map((r, i) => `<li class="${res[i] ? 'ok' : ''}">${r[0]}</li>`).join('') + (u.length >= 3 ? `<li class="${noUser ? 'ok' : ''}">not the username</li>` : '');
+}
+const ruleHtml = () => RULES.map((r) => `<li>${r[0]}</li>`).join('');
+
+/* ---------- sign in ---------- */
+async function boot() {
+  stopLive();
+  const m = await api('/api/me'); ROLES = m.roles || {};
+  if (m.user) {
+    if (!m.user.perms.includes('view') && m.user.perms.includes('respond')) { location.href = SRC.page('staff'); return; }
+    ME = m.user; PERMS = m.user.perms; $('auth').classList.add('hide'); $('shell').classList.remove('hide');
+    $('meBtn').textContent = initials(ME.full_name); $('meBtn').title = ME.full_name;
+    await Promise.all([refreshState(), refreshGuards(), refreshStaff()]);
+    route(); startLive();
+  } else {
+    ME = null; $('shell').classList.add('hide'); $('auth').classList.remove('hide');
+    $('loginBox').classList.toggle('hide', !!m.setup); $('setupBox').classList.toggle('hide', !m.setup);
+    if (m.setup) $('sr').innerHTML = ruleHtml();
+  }
+}
+async function login() { $('lerr').textContent = ''; const r = await post('/api/login', { username: $('lu').value, password: $('lp').value }); if (r.error) $('lerr').textContent = r.error; else { $('lp').value = ''; boot(); } }
+async function setup() { $('serr').textContent = ''; const r = await post('/api/setup', { username: $('su').value, full_name: $('sn').value, password: $('sp').value }); if (r.error) $('serr').textContent = r.error; else boot(); }
+async function logout() { await post('/api/logout'); location.hash = ''; boot(); }
+
+/* ---------- live data: Server-Sent Events, with polling as a fallback ---------- */
+let es = null, pollT = null, tickN = 0, esFails = 0, slowT = null;
+function stopLive() { if (es) es.close(); es = null; clearInterval(pollT); pollT = null; }
+function startLive() {
+  stopLive();
+  if (window.EventSource && esFails < 3) {
+    es = new EventSource('/api/live');
+    es.onmessage = (m) => { try { applyState(JSON.parse(m.data)); } catch (e) { /* bad frame */ } };
+    es.onerror = () => { esFails++; if (esFails >= 3) { stopLive(); startLive(); } };
+  } else pollT = setInterval(async () => { await refreshState(); applyState(S); }, 2000);
+  clearInterval(slowT); slowT = setInterval(async () => { if (!ME) return; if (++tickN % 5 === 0) await refreshGuards(); await refreshStaff(); }, 3000);
+}
+function applyState(s) {
+  if (!s || !s.cams) return;
+  const before = pending().length; S = s; PERMS = s.perms || PERMS;
+  if (pending().length > before) chime();
+  nav(); nudgeCheck(); alarmBar();
+  if (LIVE.has(parts()[0])) render();
+}
+async function refreshState() { try { const s = await api('/api/state'); if (s.cams) { S = s; PERMS = s.perms || PERMS; } } catch (e) { /* signed out */ } }
+async function refreshGuards() { try { const g = await api('/api/guards'); if (Array.isArray(g)) GUARDS = g; } catch (e) { /* signed out */ } }
+async function refreshStaff() { try { const s = await api('/api/staffwatch'); if (s.desks) { STAFF = s; nudgeCheck(); if (parts()[0] === 'staff') render(); } } catch (e) { /* signed out */ } }
+let audioCtx = null;
+function chime(times = 1) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < times; i++) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * 0.5;
+      o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.start(t); o.stop(t + 0.4);
+    }
+  } catch (e) { /* no audio */ }
+}
+
+/* ---------- Staff Watch nudge: covers the operator's own screen until they answer ---------- */
+let nudgeShown = '';
+function myDesk() {
+  if (!STAFF || !ME) return null;
+  const me = [ME.username, ME.full_name].map((x) => String(x || '').toLowerCase());
+  return STAFF.desks.find((d) => d.nudge && me.includes(String(d.operator || '').toLowerCase()));
+}
+function nudgeCheck() {
+  const d = myDesk(), key = d ? d.id + d.nudge.t : '';
+  if (key === nudgeShown) return;
+  nudgeShown = key;
+  $('nudge').innerHTML = d ? `<div class="nudge-cover" role="alertdialog" aria-labelledby="nh"><div class="nudge-box"><div class="art">${ic('bell')}</div>
+    <h2 id="nh">Are you there, ${esc(String(ME.full_name).split(' ')[0])}?</h2>
+    <p class="muted">Staff Watch saw <b>${esc(d.label.toLowerCase())}</b> at ${esc(d.name)}. Press the button to carry on. If nobody answers, your supervisor is told.</p>
+    <button class="btn primary big" onclick="imHere('${esc(d.id)}')">${ic('check')}I'm here</button></div></div>` : '';
+  if (d) chime(3);
+}
+async function imHere(id) { await post(`/api/staffwatch/${id}/ack`); nudgeShown = ''; $('nudge').innerHTML = ''; await refreshStaff(); toast('Thanks. Carry on.'); }
+
+/* ---------- navigation ---------- */
+const NAV = [
+  ['live', 'Command', 'live', 'view'], ['response', 'Response', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'], ['health', 'Health', 'pulse', 'view'],
+  ['cases', 'Cases', 'folder', 'audit'], ['playbooks', 'Playbooks', 'flow', 'view'], ['setup', 'Setup', 'gear', ['cameras', 'users', 'settings']], ['sim', 'Simulator', 'lab', 'view'],
+];
+const allowed = (p) => (Array.isArray(p) ? p.some(can) : can(p));
+const parts = () => (location.hash.slice(1) || 'live').split('/');
+const ACTIVE = { incident: 'live', camera: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
+function nav() {
+  const cur = parts()[0], n = activeIncidents().length, active = ACTIVE[cur] ?? cur;
+  const staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
+  const h = NAV.filter((x) => allowed(x[3])).map(([k, label, icon]) => {
+    const b = k === 'live' && n ? n : k === 'staff' && staffBad ? staffBad : 0;
+    return `<a href="#${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''}>${ic(icon)}${label}${b ? `<span class="badge">${b}</span>` : ''}</a>`;
+  }).join('');
+  if ($('nav').innerHTML !== h) $('nav').innerHTML = h;
+  document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
+}
+async function route() {
+  if (!ME) return;
+  const p = parts(), key = p.join('/');
+  if (key !== lastRoute) {
+    lastRoute = key; lastHtml = '';
+    if (ONROUTE[p[0]]) ONROUTE[p[0]](p[1], p[2]);
+    const pg = $('page'); pg.style.animation = 'none'; void pg.offsetWidth; pg.style.animation = '';
+    window.scrollTo(0, 0);
+  }
+  nav(); render();
+}
+addEventListener('hashchange', route);
+function render() {
+  const p = parts();
+  const fn = PAGES[p[0]] || PAGES.live;
+  const html = S ? fn(p[1], p[2]) : '<div class="skeleton" style="height:44px;width:320px"></div>';
+  if (html !== lastHtml) {
+    const keep = document.activeElement && document.activeElement.id;
+    lastHtml = html; $('page').innerHTML = html; mountMedia($('page')); mountPlayers($('page'));
+    if (keep && $(keep)) $(keep).focus();
+  }
+}
+function rerender() { lastHtml = ''; render(); }
+
+/* ---------- shared pieces ---------- */
+function decideButtons(i, big) {
+  if (verdictOf(i)) return '';
+  if (!can('decide')) return '<span class="small muted">The guard or a supervisor decides.</span>';
+  return `<button class="btn bad${big ? ' big' : ' small'}" onclick="event.preventDefault();askReal(${i.id})">${ic('siren')}Real</button><button class="btn${big ? ' big' : ' small'}" onclick="event.preventDefault();askNormal(${i.id})">${ic('check')}Normal</button>`;
+}
+function askConfirm(id) { askReal(id); }
+async function decide(id, action) {
+  const r = await post(`/api/incident/${id}/${action}`);
+  toast(r.error || (action === 'reject' ? 'Marked as not real' : 'Confirmed. ' + cap(r.result || 'Alert sent')));
+  await refreshState(); applyState(S); rerender();
+}
+function tileOver(c) {
+  const [t, cls] = camState(c);
+  const role = c.role === 'desk' ? `<span class="pill info">${ic('desk')}${esc(c.operator || 'Desk')}</span>` : '';
+  const badge = c.state === 'offline' ? '<span class="pill">NO SIGNAL</span>' : c.state === 'connecting' ? '<span class="pill">CONNECTING</span>' : '<span class="pill live"><span class="d"></span>LIVE</span>';
+  return `<div class="ov">${badge}${role}<span class="grow"></span></div><div class="ov b"><span class="pill ${cls}"><span class="d"></span>${esc(t)}</span></div>`;
+}
+function camTile(c) {
+  const alarm = c.state === 'tamper' || c.state === 'offline' || pending().some((i) => i.cam === c.id);
+  return `<a class="tile${alarm ? ' alarm' : ''}" href="#camera/${esc(c.id)}">${vid(c.id, { over: tileOver(c) })}<span class="cap"><b class="grow ellip">${esc(c.name)}</b><span class="small muted ellip">${esc(guardsFor(c.name).map((g) => g.name).join(', '))}</span></span></a>`;
+}
+function eventRow(e) {
+  const c = { alert: 'bad', warn: 'warn' }[e.level] || 'idle';
+  return `<div class="item" style="align-items:flex-start"><span class="time">${typeof e.t === 'number' ? hhmm(e.t) : esc(String(e.t).slice(0, 5))}</span><span class="dot" style="color:var(--${c});margin-top:6px"></span><span class="grow">${esc(eventText(e))}<br><span class="s">${esc(e.cam)}</span></span></div>`;
+}
+function queueItem(i, sel) {
+  const [kt] = kind(i.kind), c = lvl(i.level)[1], v = verdictOf(i);
+  return `<a class="qi${sel ? ' sel' : ''}" href="#incident/${i.id}" style="--lc:var(--${c})">
+    ${i.has_snap ? vid(null, { snap: i.id, v: i.clip || 0 }) : `<div class="vid"><div class="ph">${ic(kind(i.kind)[1])}</div></div>`}
+    <div style="min-width:0"><div class="t">${esc(i.title)}</div><div class="s">${grade(i.level)} ${lvl(i.level)[0]} · ${esc(kt)} · ${ago(i.t)}</div>
+    ${i.response && isActive(i) ? `<div class="s" style="margin-top:3px">${respLine(i)}</div>` : ''}
+    ${!v ? `<div class="a">${decideButtons(i)}</div>` : `<div class="s"><span class="chip ${v[1]}">${v[0]}</span>${i.response && i.response.closed ? ' <span class="chip">Closed</span>' : ''}</div>`}</div></a>`;
+}
+
+/* ---------- incident response: stages, timers, alarm bar ---------- */
+const STAGES = [['detected', 'Detected', 'scan'], ['dispatched', 'Guard alerted', 'bell'], ['acknowledged', 'On the way', 'user'], ['on_scene', 'On scene', 'shield'], ['verdict', 'Verdict', 'check'], ['closed', 'Closed', 'folder']];
+const REAL_ACTIONS = ['Person stopped and handed over', 'Person sent away', 'Police called', 'Area secured', 'Camera fixed', 'Operator replaced', 'Other'];
+const FALSE_REASONS = ['Resident or staff member', 'Visitor with permission', 'Animal, shadow or light', 'Test or drill', 'Camera glitch', 'Other'];
+const isActive = (i) => !!(i.response && !i.response.closed && i.status !== 'rejected');
+const activeIncidents = () => (S ? S.incidents.filter(isActive) : []);
+const stageIdx = (r) => STAGES.findIndex((s) => s[0] === r.stage);
+const mmss = (s) => { s = Math.max(0, Math.round(s)); return s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ' h' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const since = (t) => `<span class="tnum" data-since="${t}">${mmss(Date.now() / 1000 - t)}</span>`;
+setInterval(() => document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = mmss(Date.now() / 1000 - +e.dataset.since); }), 1000);
+function verdictOf(i) {
+  const v = i.response && i.response.verdict;
+  if (v) return v.real ? ['Real incident', 'bad'] : ['Normal activity', 'ok'];
+  if (i.status === 'rejected') return ['Normal activity', 'ok'];
+  if (i.status === 'confirmed' || i.status === 'escalating') return ['Real incident', 'bad'];
+  return null;
+}
+function respLine(i) {
+  /* one sentence: who is doing what, and for how long */
+  const r = i.response; if (!r) return '';
+  const g = r.guard ? esc(r.guard.name) : '', T = r.t || {};
+  if (r.closed) return `Closed by ${esc(r.closed.by)}: ${esc(r.closed.action)}`;
+  if (r.verdict) return r.verdict.real ? `Real incident. ${g ? g + ' on it' : 'Being handled'} · ${since(T.verdict)}` : `Normal activity: ${esc(r.verdict.reason)}`;
+  if (r.stage === 'on_scene') return `${g} on scene · ${since(T.on_scene)}`;
+  if (r.stage === 'acknowledged') return `${g} on the way · ${since(T.acknowledged)}`;
+  if (r.stage === 'dispatched') return `${g} alerted, no answer yet · ${since(T.dispatched)}`;
+  return 'No guard sent yet';
+}
+function lateText(r) {
+  if (!r || !r.overdue) return '';
+  if (r.overdue === 'scene') return `${esc(r.guard ? r.guard.name : 'Guard')} is late`;
+  return r.escalated ? 'Nobody answered' : r.guard ? 'No answer' : 'No guard on shift';
+}
+function track(i, mini) {
+  const r = i.response; if (!r) return '';
+  const cur = stageIdx(r), T = r.t || {}, sc = `--sc:var(--${r.verdict && !r.verdict.real ? 'ok' : lvl(i.level)[1] === 'info' ? 'info' : r.verdict ? 'bad' : 'accent'})`;
+  if (mini) return `<div class="mini-track" style="${sc}">${STAGES.map((s, n) => `<i class="${n < cur || r.closed ? 'done' : n === cur ? (r.overdue ? 'late' : 'done') : n === cur + 1 && !r.closed ? 'now' : ''}"></i>`).join('')}</div>`;
+  return `<div class="track" style="${sc}">${STAGES.map(([k, l, icn], n) => {
+    let cls = n <= cur ? 'done' : n === cur + 1 && !r.closed ? 'now' : '';
+    if (cls === 'now' && r.overdue) cls += ' late';
+    let lab = l; if (k === 'verdict' && r.verdict) lab = r.verdict.real ? 'Real' : 'Normal';
+    const t = T[k], prev = n ? T[STAGES[n - 1][0]] || T.detected : null;
+    return `<div class="st ${cls}"><span class="dot2">${n <= cur ? ic(icn) : n + 1}</span><span class="lb">${lab}</span><span class="tm">${t ? hms(t) + (prev && n ? ` · +${mmss(t - prev)}` : '') : cls.startsWith('now') ? since(T[STAGES[cur][0]] || T.detected) : '&nbsp;'}</span></div>`;
+  }).join('')}</div>`;
+}
+function rcard(i) {
+  const r = i.response, c = lvl(i.level)[1], late = lateText(r);
+  return `<a class="rcard${late ? ' late' : ''}" href="#incident/${i.id}" style="--lc:var(--${c})">${i.has_snap ? vid(null, { snap: i.id, v: i.clip || 0 }) : `<div class="vid"><div class="ph">${ic(kind(i.kind)[1])}</div></div>`}
+    <div style="min-width:0;display:flex;flex-direction:column;gap:6px"><div class="row-flex" style="gap:6px"><span class="chip ${c}" style="height:20px;font-size:11px">${lvl(i.level)[0]}</span>${late ? `<span class="chip bad" style="height:20px;font-size:11px">${ic('alert')}${late}</span>` : ''}<span class="grow"></span><span class="s">${since(i.t)}</span></div>
+    <div class="t">${esc(i.title)}</div>${track(i, true)}<div class="who">${r.guard ? avatar(r.guard.name) : ic('alert')}<span class="ellip">${respLine(i)}</span></div></div></a>`;
+}
+/* the red bar on every page: new threats and missed limits, with a repeating sound until someone looks */
+let SEEN = new Set(JSON.parse(sessionStorage.cg_seen || '[]')), alarmT = null;
+const alarmKey = (i) => i.id + (i.response && i.response.overdue ? ':' + i.response.overdue : '');
+const alarmWorthy = (i) => isActive(i) && (i.kind === 'duress' || i.kind === 'robbery' || i.level !== 'possible' && ['suspicious', 'drill'].includes(i.kind) || (i.response && i.response.overdue));
+function seen(i) { SEEN.add(alarmKey(i)); try { sessionStorage.cg_seen = JSON.stringify([...SEEN].slice(-300)); } catch (e) { /* private */ } alarmBar(); }
+function alarmBar() {
+  const el = $('alarm'); if (!el || !S) return;
+  const list = S.incidents.filter((i) => alarmWorthy(i) && !SEEN.has(alarmKey(i)));
+  if (!list.length) { el.className = 'alarmbar'; el.innerHTML = ''; clearInterval(alarmT); alarmT = null; return; }
+  const i = list[0], r = i.response || {}, late = lateText(r), amber = !!late && i.kind !== 'duress' && i.kind !== 'robbery';
+  const html = `<span class="ico">${ic(late ? 'alert' : 'siren')}</span><div class="grow" style="min-width:0"><div class="k">${late ? 'Response late: ' + late : kind(i.kind)[0] + ' · ' + lvl(i.level)[0]}${list.length > 1 ? ` · ${list.length - 1} more` : ''}</div><div class="t ellip">${esc(i.title)}</div><div class="s ellip">${esc(i.cam_name)} · ${respLine(i)}</div></div>
+    <a class="btn" href="#incident/${i.id}">Open</a><button class="btn ghost" onclick="seenId(${i.id})">Mute</button>`;
+  el.className = 'alarmbar on' + (amber ? ' amber' : '');
+  if (el.dataset.k !== alarmKey(i) + list.length) { el.innerHTML = html; el.dataset.k = alarmKey(i) + list.length; }
+  else el.querySelector('.s').innerHTML = `${esc(i.cam_name)} · ${respLine(i)}`;
+  if (!alarmT) { chime(2); alarmT = setInterval(() => chime(2), 6000); }
+}
+function seenId(id) { const i = S.incidents.find((x) => x.id === id); if (i) seen(i); }
+
+/* ---------- Command Center (UI1) ---------- */
+LIVE.add('live');
+PAGES.live = function () {
+  const act = activeIncidents(), late = act.filter((i) => i.response.overdue), cams = S.cams, online = cams.filter((c) => c.state !== 'offline').length;
+  const issues = cams.filter((c) => c.state !== 'ok' && c.state !== 'connecting');
+  const desks = STAFF ? STAFF.desks : [], deskBad = desks.filter((d) => d.state !== 'attentive' && d.state !== 'starting');
+  const today = S.incidents.filter((i) => Date.now() / 1000 - i.t < 86400 && i.response);
+  const sc = today.filter((i) => i.response.t.on_scene && i.response.t.dispatched).map((i) => i.response.t.on_scene - i.response.t.dispatched);
+  const real = today.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'bad').length, normal = today.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'ok').length;
+  const shown = wallFilter === 'issues' ? issues : wallFilter === 'desks' ? cams.filter((c) => c.role === 'desk') : cams;
+  const onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
+  let h = `<div class="top"><div><h1>${esc(S.site || 'Command Center')}</h1><div class="sub">${esc(S.profile_label || '')} · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
+    <div class="acts">${can('check') ? `<a class="btn" href="#check">${ic('scan')}Check a file</a>` : ''}${can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : ''}</div></div>`;
+  h += `<div class="stats" style="margin-bottom:var(--gap)">
+    <div class="stat"><div class="l">Active incidents</div><div class="n" style="color:${act.length ? 'var(--bad)' : 'var(--ok)'}">${act.length}</div><div class="s">${late.length ? `<b style="color:var(--bad)">${late.length} late</b> · ` : ''}${act.length ? plural(act.filter((i) => i.response.guard).length, 'guard') + ' responding' : 'All calm'}</div></div>
+    <a class="stat" href="#response"><div class="l">Time to reach the scene</div><div class="n">${sc.length ? mmss(sc.reduce((a, b) => a + b, 0) / sc.length) : '—'}</div><div class="s">Average today · ${real} real · ${normal} normal</div></a>
+    <div class="stat"><div class="l">Cameras online</div><div class="n">${online}<span class="muted" style="font-size:.6em"> / ${cams.length}</span></div><div class="s">${issues.length ? plural(issues.length, 'needs', 'need') + ' a look' : 'All normal'}</div></div>
+    <a class="stat" href="#staff"><div class="l">Control-room staff</div><div class="n" style="color:${deskBad.length ? 'var(--warn)' : 'inherit'}">${desks.length ? desks.length - deskBad.length + ' / ' + desks.length : '—'}</div><div class="s">${desks.length ? (deskBad.length ? plural(deskBad.length, 'desk') + ' not attentive' : 'Everyone attentive') : 'No desk camera yet'}</div></a></div>`;
+  h += act.length ? `<div class="sec-h"><span class="dot" style="color:var(--bad)"></span><h2>Active response</h2><span class="small muted">Guards are sent automatically. Follow each one here.</span></div><div class="rboard">${act.map(rcard).join('')}</div>`
+    : `<div class="calm">${ic('shield')}<span>No active incidents.</span><span class="grow"></span>${onShift.length ? `<span class="small" style="color:var(--ink2);font-weight:600">On shift:</span>${onShift.slice(0, 6).map((g) => `<span class="chip">${esc(g.name)}</span>`).join('')}` : '<span class="small" style="color:var(--ink2)">No guard is on shift. Add guards in Setup so alerts can be sent to them.</span>'}</div>`;
+  let wall;
+  if (!cams.length) wall = `<div class="card">${emptyState('cam', 'No cameras yet', 'Connect a CCTV stream (rtsp://...), a webcam (0) or upload a recorded clip. Each camera learns its normal view in about five seconds. Add a desk camera to turn on Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
+  else {
+    wall = `<div class="row-flex" style="margin-bottom:10px"><div class="seg" role="group" aria-label="Show">${[['all', 'All ' + cams.length], ['issues', 'Needs a look ' + issues.length], ['desks', 'Desks ' + cams.filter((c) => c.role === 'desk').length]].map(([k, l]) => `<button class="${wallFilter === k ? 'on' : ''}" onclick="wallFilter='${k}';rerender()">${l}</button>`).join('')}</div><span class="grow"></span>
+      <div class="seg layout-seg" role="group" aria-label="Layout">${[1, 2, 3, 4].map((n) => `<button class="${wallCols === n ? 'on' : ''}" onclick="setCols(${n})" title="${n} x ${n}">${n}×${n}</button>`).join('')}</div></div>`;
+    wall += shown.length ? `<div class="wall" style="--cols:${wallCols}">${shown.map(camTile).join('')}</div>` : `<div class="card">${emptyState('shield', 'Nothing here', 'Every camera in this view looks normal.')}</div>`;
+  }
+  const pend = pending();
+  const queue = `<div class="card"><div class="card-h"><h2>Is it real?</h2><span class="s">${pend.length ? '<span class="kbd">J</span> <span class="kbd">K</span> to move' : ''}</span></div>
+    ${pend.length ? `<div class="q">${pend.slice(0, 12).map((i) => queueItem(i)).join('')}</div>` : `<div class="pad row-flex" style="color:var(--ok)">${ic('shield')}<span style="color:var(--ink2)">Nothing waiting. New alerts appear here and in the red bar, with a sound.</span></div>`}</div>`;
+  const recent = S.incidents.filter((i) => !isActive(i) && i.status !== 'pending_confirm').slice(0, 5);
+  const side = `<div class="side">${queue}
+    ${recent.length ? `<div class="card"><div class="card-h"><h2>Recently closed</h2><a class="small" href="#response">All</a></div><div class="q">${recent.map((i) => queueItem(i)).join('')}</div></div>` : ''}
+    <div class="card"><div class="card-h"><h2>Activity</h2></div><div class="list">${S.events.length ? S.events.slice(0, 10).map(eventRow).join('') : '<div class="item muted">Quiet so far.</div>'}</div></div></div>`;
+  return h + `<div class="split"><div style="min-width:0">${wall}</div>${side}</div>`;
+};
+function setCols(n) { wallCols = n; try { localStorage.cg_cols = n; } catch (e) { /* private */ } rerender(); }
+
+/* ---------- Incident detail: response tracker, verdict, guard, checklist, replay (UI3) ---------- */
+LIVE.add('incident');
+let PB = null;
+ONROUTE.incident = async (id) => { const i = S && S.incidents.find((x) => String(x.id) === id); if (i) seen(i); if (!PB) { const p = await api('/api/playbooks'); PB = Array.isArray(p) ? p : []; rerender(); } };
+PAGES.incident = function (id) {
+  const i = S.incidents.find((x) => String(x.id) === id);
+  if (!i) return crumb('#live', 'Command Center') + `<div class="card">${emptyState('inbox', 'Alert not found', 'It may be older than the last 200 alerts kept on screen. Cases keep confirmed alerts for good.')}</div>`;
+  if (!SEEN.has(alarmKey(i))) setTimeout(() => seen(i));
+  const [lt, lc] = lvl(i.level), [kt, ki] = kind(i.kind), cam = camById(i.cam), r = i.response, v = verdictOf(i), late = lateText(r);
+  const pend = pending(), idx = pend.findIndex((x) => x.id === i.id);
+  const nav2 = pend.length > 1 && idx >= 0 ? `<span class="small muted">${idx + 1} of ${pend.length} waiting</span>` : '';
+  const pb = (PB || []).find((p) => p.name === i.playbook) || (PB || []).find((p) => (p.applies || []).includes(i.kind));
+  const stChip = r && r.closed ? '<span class="chip">Closed</span>' : v ? `<span class="chip ${v[1]}">${v[0]}</span>` : '<span class="chip warn">Not checked yet</span>';
+  let h = crumb('#live', 'Command Center') + `<div class="top"><div class="grow" style="min-width:0"><div class="row-flex"><span class="chip ${lc}"><span class="d"></span>${lt}</span><span class="chip">${ic(ki)}${esc(kt)}</span>${stChip}${late ? `<span class="chip bad">${ic('alert')}${late}</span>` : ''}${i.drill ? '<span class="chip info">Drill</span>' : ''}${nav2}</div>
+    <h1 style="margin-top:8px">${esc(i.title)}</h1><div class="sub">#${i.id} · ${esc(i.cam_name)} · ${dateTime(i.t)} (${ago(i.t)})</div></div></div>`;
+  const player = i.clip ? `<div data-clip="${i.id}" data-frames="${i.clip}"></div>` : i.has_snap ? `<div class="player">${vid(null, { snap: i.id, cls: 'contain' })}<div class="bar">${ic('film')}<span>Saving the clip: 5 seconds before and after...</span></div></div>` : cam ? `<div class="player">${vid(cam.id, { cls: 'contain', over: tileOver(cam) })}</div>` : `<div class="card">${emptyState(ki, 'No picture for this alert', 'It came from the staff app or a camera that was offline.')}</div>`;
+  const tl = (i.timeline || []).map((x) => ({ t: x.t, w: x.what, c: /Real|Confirmed|Police|No answer|Nobody/.test(x.what) ? 'bad' : /Normal|not real|closed/i.test(x.what) ? 'ok' : /sent|on the way|on scene/.test(x.what) ? 'info' : 'warn' }))
+    .concat((i.escalation || []).map((x) => ({ t: x.t, w: x.text, c: /acknowledged/i.test(x.text) ? 'ok' : 'idle' }))).sort((a, b) => a.t - b.t);
+  const trackCard = r ? `<div class="card pad"><div class="row-flex" style="margin-bottom:14px"><div class="section-t" style="margin:0">Response</div><span class="grow"></span><span class="small muted">${respLine(i)}</span></div>${track(i)}
+    ${r.brief && !r.closed ? `<div class="banner info" style="margin-top:14px;font-weight:500">${ic('shield')}<span><b>Told the guard:</b> ${esc(r.brief)}</span></div>` : ''}</div>` : '';
+  const main = `<div class="stack">${trackCard}${player}
+    <div class="card pad"><div class="section-t">What the system saw</div><p class="prose" style="font-size:15px">${esc(i.detail)}</p>
+    ${(i.evidence || []).length ? `<div class="list" style="margin-top:12px;border:1px solid var(--line);border-radius:10px">${i.evidence.map((e) => `<div class="item"><span class="grow">${esc(cap(e.kind.replace(/_/g, ' ')))} on ${esc((camById(e.cam) || {}).name || e.cam)}</span><span class="s">weight ${e.weight}</span></div>`).join('')}</div>` : ''}</div>
+    <div class="card pad"><div class="section-t">Timeline</div>${tl.length ? `<ul class="tl">${tl.map((x) => `<li style="--lc:var(--${x.c})"><div class="w">${hms(x.t)}</div>${esc(x.w)}</li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'}</div></div>`;
+  /* verdict card */
+  let verdict;
+  if (r && r.closed) verdict = `<div class="banner ${v && v[1] === 'bad' ? 'bad' : 'ok'}">${ic('check')}<span>${v ? v[0] : 'Closed'}. Closed by ${esc(r.closed.by)} at ${hhmm(r.closed.t)}: ${esc(r.closed.action)}</span></div>${r.closed.note ? `<p class="small muted" style="margin-top:8px">${esc(r.closed.note)}</p>` : ''}`;
+  else if (!v) verdict = can('decide') ? `<div class="big-choice"><button class="btn bad" onclick="askReal(${i.id})">${ic('siren')}Real incident<small>Backup and the plan start</small></button><button class="btn" onclick="askNormal(${i.id})">${ic('check')}Normal activity<small>Guard stands down</small></button></div>
+      <p class="small muted" style="margin-top:10px">${r && r.guard ? `${esc(r.guard.name)} can also answer from the scene on their phone. ` : ''}Keys: <span class="kbd">C</span> real · <span class="kbd">R</span> normal · <span class="kbd">J</span>/<span class="kbd">K</span> next</p>`
+    : `<p class="small muted">${r && r.guard ? esc(r.guard.name) + ' answers from the scene, or a supervisor decides from the video.' : 'A supervisor decides.'}</p>`;
+  else verdict = `<div class="banner ${v[1]}">${ic(v[1] === 'bad' ? 'siren' : 'check')}<span>${v[0]}${r && r.verdict ? `, said ${esc(r.verdict.by)} at ${hhmm(r.verdict.t)}` : i.by ? ` · ${esc(i.by)}` : ''}</span></div>
+      ${r && r.verdict && r.verdict.note ? `<p class="small muted" style="margin-top:8px">${esc(r.verdict.note)}</p>` : ''}
+      ${v[1] === 'bad' && r && !r.closed && can('decide') ? `<button class="btn primary block" style="margin-top:12px" onclick="askClose(${i.id})">${ic('check')}Under control: close incident</button>` : ''}`;
+  const after = (i.status === 'confirmed' || i.status === 'escalating') ? `<div class="row-flex" style="margin-top:12px">${can('decide') ? (i.police ? `<span class="chip bad">${ic('siren')}Police alerted</span>` : `<button class="btn small danger" onclick="policeAlert(${i.id})">${ic('siren')}Alert the police</button>`) : ''}
+      ${can('audit') ? `<a class="btn small" href="#case/${i.id}">${ic('folder')}Open case</a>` : ''}</div>` : '';
+  /* guard card */
+  const g = r && r.guard, gp = g ? GUARDS.find((x) => x.id === g.id) || g : null, avail = GUARDS.filter((x) => (x.status || 'On shift') !== 'Off shift');
+  const guardCard = r ? `<div class="card pad"><div class="section-t">Guard</div>
+    ${g ? `<div class="row-flex">${avatar(g.name)}<div class="grow" style="min-width:0"><b>${esc(g.name)}</b><div class="small muted">${respLine(i)}</div></div>${gp.phone ? `<a class="btn small" href="tel:${esc(String(gp.phone).replace(/\s/g, ''))}">${ic('phone')}Call</a>` : ''}</div>` : `<div class="banner warn">${ic('alert')}<span>No guard sent. Send one now.</span></div>`}
+    ${(r.log || []).filter((x) => /^No answer/.test(x.text)).map((x) => `<p class="small" style="color:var(--bad);margin-top:8px">${esc(x.text)}</p>`).join('')}
+    ${!r.closed && can('dispatch') && avail.length ? `<div class="row-flex" style="margin-top:12px"><select id="sendG" style="flex:1">${avail.map((x) => `<option value="${esc(x.id)}" ${g && g.id === x.id ? 'disabled' : ''}>${esc(x.name)}${(x.cams || []).includes(i.cam_name) ? ' (covers this camera)' : ''}${x.status && x.status !== 'On shift' ? ' · ' + esc(x.status) : ''}</option>`).join('')}</select><button class="btn small" onclick="sendGuard(${i.id})">${ic('bell')}${g ? 'Send another' : 'Send'}</button></div>` : ''}
+    ${!r.closed && g && can('dispatch') && r.stage !== 'on_scene' && r.stage !== 'verdict' ? `<div class="row-flex small" style="margin-top:10px;gap:6px"><span class="muted">Heard on the radio?</span>${r.stage === 'dispatched' ? `<button class="btn small" onclick="setStage(${i.id},'acknowledged')">On the way</button>` : ''}<button class="btn small" onclick="setStage(${i.id},'on_scene')">On scene</button></div>` : ''}</div>` : '';
+  const checklist = r && r.checklist && r.checklist.length ? `<div class="card pad"><div class="section-t">What to do</div><div class="chk">${r.checklist.map((c, n) => `<label class="${c.done ? 'done' : ''}"><input type="checkbox" ${c.done ? 'checked' : ''} ${r.closed || !can('dispatch') ? 'disabled' : ''} onchange="tick(${i.id},${n},this.checked)"><span>${esc(c.text)}${c.done && c.by ? ` <span class="small muted">· ${esc(c.by)}</span>` : ''}</span></label>`).join('')}</div></div>` : '';
+  const steps = pb && v && v[1] === 'bad' ? pb.steps.map((s, n) => {
+    const log = (i.escalation || []).filter((x) => x.text.startsWith(s.who));
+    const done = log.some((x) => /delivered|duplicate/.test(x.text));
+    return `<div class="step ${done ? 'done' : i.status === 'escalating' && !done ? 'now' : ''}"><span class="n">${n + 1}</span><div class="grow"><b>${esc(s.who)}</b><div class="small muted">${esc(s.channels.join(' then '))} · waits ${s.ack_seconds} s</div></div>${done ? `<span class="chip ok">${ic('check')}Sent</span>` : ''}</div>`;
+  }).join('') : '';
+  const side = `<div class="side">
+    <div class="card pad"><div class="section-t">Is it real?</div>${verdict}${after}</div>
+    ${guardCard}${checklist}
+    ${steps ? `<div class="card pad"><div class="section-t">Backup: ${esc(pb.name)}</div><div class="steps">${steps}</div>${pb.police && pb.police.after_confirm ? '<p class="small muted" style="margin-top:8px">Police: only by a person, after it is real.</p>' : ''}</div>` : ''}
+    <div class="card pad"><div class="section-t">How sure</div><div class="row-flex">${grade(i.level)}<b style="color:var(--${lc})">${lt}</b></div><p class="small muted" style="margin-top:6px">${{ possible: 'One weak signal. Look before acting.', likely: 'Strong signal or two signals agree.', confirmed: 'Several independent signals agree, or a person raised it.' }[i.level] || ''}</p></div>
+    ${cam ? `<div class="card"><div class="card-h"><h2>Live now</h2><a class="small" href="#camera/${esc(cam.id)}">Open camera</a></div><div style="padding:12px">${vid(cam.id, { over: tileOver(cam) })}</div></div>` : ''}
+  </div>`;
+  return h + `<div class="split wide-side"><div style="min-width:0">${main}</div>${side}</div>`;
+};
+async function sendGuard(id) { const r = await post(`/api/incident/${id}/dispatch`, { guard: $('sendG').value }); toast(r.error || r.result); await refreshState(); rerender(); }
+async function setStage(id, stage) { const r = await post(`/api/incident/${id}/stage`, { stage }); toast(r.error || (stage === 'on_scene' ? 'Marked on scene' : 'Marked on the way')); await refreshState(); rerender(); }
+async function tick(id, n, done) { const r = await post(`/api/incident/${id}/check`, { idx: n, done: done ? 1 : 0 }); if (r.error) toast(r.error); await refreshState(); rerender(); }
+const radios = (name, list, first) => `<div class="opts">${list.map((x, n) => `<label><input type="radio" name="${name}" value="${esc(x)}" ${n === 0 && first ? 'checked' : ''} required>${esc(x)}</label>`).join('')}</div>`;
+function askReal(id) {
+  const i = S.incidents.find((x) => x.id === id); if (!i) return;
+  dialog(`<h2>Real incident?</h2><p class="lead">${esc(i.title)}. The backup plan starts at once: the supervisor and the people in the plan are alerted${S.telegram ? ', and the Telegram group gets the photo' : ''}. A case is opened. The police are only contacted if you choose to.</p>
+    <label class="field"><span>What do you see? (optional)</span><input name="note" placeholder="Two men climbing the east wall"></label>
+    <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn bad" type="submit">${ic('siren')}Yes, it is real</button></div>`,
+  async (f) => { const r = await post(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }); if (r.error) return r.error; toast(r.result); await refreshState(); applyState(S); rerender(); });
+}
+function askNormal(id) {
+  const i = S.incidents.find((x) => x.id === id); if (!i) return;
+  dialog(`<h2>Normal activity</h2><p class="lead">${esc(i.title)}. The guard is told to stand down and the alert is closed. The reason is kept, so false alarms can be tuned out.</p>
+    <fieldset class="field" style="border:0;padding:0;margin-inline:0"><legend>Why was it normal?</legend>${radios('reason', FALSE_REASONS)}</fieldset>
+    <label class="field"><span>Note (optional)</span><input name="note"></label><div class="err" id="dErr"></div>
+    <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">${ic('check')}Close as normal</button></div>`,
+  async (f) => { if (!f.get('reason')) return 'Pick a reason'; const r = await post(`/api/incident/${id}/verdict`, { real: 0, reason: f.get('reason'), note: f.get('note') || '' }); if (r.error) return r.error; toast(r.result); await refreshState(); applyState(S); rerender(); });
+}
+function askClose(id) {
+  dialog(`<h2>Situation under control?</h2><p class="lead">Closing ends the response and writes what was done to the case and the evidence log.</p>
+    <fieldset class="field" style="border:0;padding:0;margin-inline:0"><legend>What was done</legend>${radios('action', REAL_ACTIONS)}</fieldset>
+    <label class="field"><span>Note (optional)</span><input name="note" placeholder="Handed over to police at 02:40"></label><div class="err" id="dErr"></div>
+    <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">${ic('check')}Close incident</button></div>`,
+  async (f) => { if (!f.get('action')) return 'Pick what was done'; const r = await post(`/api/incident/${id}/close`, { action: f.get('action'), note: f.get('note') || '' }); if (r.error) return r.error; toast('Incident closed'); await refreshState(); rerender(); });
+}
+async function ackInc(id) { const r = await post('/api/ack/' + id); toast(r.error || 'Acknowledged. The next person will not be called.'); await refreshState(); rerender(); }
+function policeAlert(id) {
+  dialog(`<h2>Alert the police?</h2><p class="lead">The police get the site, time, a summary and the clip. In this build the call is simulated and written to the evidence log.</p><div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn bad" type="submit">${ic('siren')}Alert the police</button></div>`,
+    async () => { const r = await post('/api/police/' + id); toast(r.error || r.result); await refreshState(); rerender(); });
+}
+addEventListener('keydown', (e) => {
+  if (!ME || e.target.closest('input,textarea,select,[contenteditable]') || $('dlg').open || e.metaKey || e.ctrlKey || e.altKey) return;
+  const p = parts(), pend = pending(); if (!pend.length && !['c', 'r'].includes(e.key)) return;
+  const cur = p[0] === 'incident' ? pend.findIndex((x) => String(x.id) === p[1]) : -1;
+  if (e.key === 'j' || e.key === 'k') { const n = pend[(cur + (e.key === 'j' ? 1 : -1) + pend.length) % pend.length] || pend[0]; location.hash = '#incident/' + n.id; }
+  if (p[0] === 'incident' && can('decide')) {
+    const i = S.incidents.find((x) => String(x.id) === p[1]);
+    if (i && !verdictOf(i) && e.key === 'c') askReal(i.id);
+    if (i && !verdictOf(i) && e.key === 'r') askNormal(i.id);
+  }
+});
+
+/* ---------- clip player: frames saved around the alert, scrubbable, kept between renders ---------- */
+const players = new Map();
+function mountPlayers(root) {
+  const used = new Set();
+  root.querySelectorAll('[data-clip]').forEach((box) => {
+    const id = box.dataset.clip, key = id + ':' + (box.dataset.mask || ''); used.add(key);
+    let p = players.get(key);
+    if (!p) { p = makePlayer(id); players.set(key, p); }
+    box.replaceWith(p.el);
+  });
+  for (const [k, p] of players) if (!used.has(k)) { p.stop(); players.delete(k); }
+}
+function makePlayer(id) {
+  const el = document.createElement('div'); el.className = 'player';
+  el.innerHTML = `<div class="vid contain"><img alt="Incident clip"><div class="ov"><span class="pill">${ic('film')}Clip · faces blurred</span></div></div><div class="bar"><button aria-label="Play or pause">${ic('pause')}</button><span class="tc tnum">0.0 s</span><div class="scrub"><div class="tr"></div><div class="fill"></div><div class="mk"></div></div></div>`;
+  const img = el.querySelector('img'), btn = el.querySelector('button'), tc = el.querySelector('.tc'), fill = el.querySelector('.fill'), mk = el.querySelector('.mk'), sc = el.querySelector('.scrub'), pill = el.querySelector('.pill');
+  let meta = null, n = 0, playing = true, t = null; const cache = [];
+  const show = () => { if (!meta) return; img.src = cache[n] ? cache[n].src : SRC.clip(id, n); const tt = meta.t[n] || 0; tc.textContent = (tt >= 0 ? '+' : '') + tt.toFixed(1) + ' s'; fill.style.width = (100 * n / Math.max(1, meta.frames - 1)) + '%'; };
+  const loop = () => { if (playing && meta) { n = (n + 1) % meta.frames; show(); } };
+  api('/api/clip/' + id).then((m) => {
+    if (m.error) { tc.textContent = m.error; return; }
+    meta = m; const zero = m.t.findIndex((x) => x >= 0); mk.style.left = (100 * Math.max(0, zero) / Math.max(1, m.frames - 1)) + '%';
+    if (m.unmasked) pill.innerHTML = ic('eye') + 'Clip · faces visible (logged)';
+    for (let i = 0; i < m.frames; i++) { const im = new Image(); im.src = SRC.clip(id, i); cache.push(im); }
+    show(); t = setInterval(loop, 1000 / (m.fps || 5));
+  });
+  btn.onclick = () => { playing = !playing; btn.innerHTML = ic(playing ? 'pause' : 'play'); };
+  sc.onclick = (e) => { if (!meta) return; const r = sc.getBoundingClientRect(); n = Math.round((e.clientX - r.left) / r.width * (meta.frames - 1)); playing = false; btn.innerHTML = ic('play'); show(); };
+  return { el, stop: () => clearInterval(t) };
+}
+
+/* ---------- dialogs ---------- */
+function dialog(html, onSubmit) {
+  const d = $('dlg'), f = $('dlgForm'); f.innerHTML = html;
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const btn = f.querySelector('[type=submit]'); if (btn) btn.disabled = true;
+    try { const err = await onSubmit(new FormData(f)); if (err) { const el = $('dErr'); if (el) el.textContent = err; else toast(err); } else d.close(); } finally { if (btn) btn.disabled = false; }
+  };
+  d.showModal(); const first = f.querySelector('input:not([type=hidden]),select,textarea'); if (first) first.focus();
+}
+function closeDialog() { $('dlg').close(); }
+function confirmDialog(title, text, okLabel, fn) {
+  dialog(`<h2>${title}</h2><p class="lead">${text}</p><div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn bad" type="submit">${okLabel}</button></div>`, async () => { await fn(); });
+}

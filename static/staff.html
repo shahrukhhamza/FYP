@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0B1016">
+<title>CamGuard Guard</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  body{background:var(--bg)} .m{max-width:520px;margin:0 auto;padding:16px 14px 28px;display:flex;flex-direction:column;gap:14px;min-height:100vh}
+  .hd{display:flex;align-items:center;gap:10px} .hd b{font-size:16px}
+  .task{border-radius:20px;overflow:hidden;background:var(--surface);border:2px solid var(--bad);box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .task.done{border-color:var(--line2)}
+  .band{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--bad);color:#fff}
+  .band.amber{background:var(--warn)} .band.calm{background:var(--accent)}
+  .band .k{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+  .band .tmr{margin-left:auto;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+  .task img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+  .body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+  .body h2{font-size:20px;font-weight:800;line-height:1.25;margin:0}
+  .where{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--ink2)}
+  .where svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2}
+  .brief{padding:12px 14px;border-radius:12px;background:var(--warn-soft);color:var(--ink);font-size:14px;line-height:1.45}
+  .go{height:68px;border-radius:16px;font-size:19px;font-weight:800;width:100%;border:0;color:#fff;background:var(--accent);display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer}
+  .go.red{background:var(--bad)} .go.green{background:var(--ok)} .go.ghost{background:transparent;border:2px solid var(--line2);color:var(--ink)}
+  .go svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.4}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px} .two .go{height:76px;font-size:16px;flex-direction:column;gap:2px}
+  .two .go small{font-size:11.5px;font-weight:600;opacity:.9}
+  .duress{position:relative;height:72px;border-radius:18px;border:2px solid var(--line2);background:var(--surface);color:var(--ink);font-weight:800;font-size:15px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;width:100%}
+  .duress i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--bad-soft)} .duress span{position:relative}
+  .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;z-index:50}
+  .sheet form{width:100%;max-width:520px;margin:0 auto;background:var(--surface);border-radius:20px 20px 0 0;padding:18px 16px 22px;display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow:auto}
+  .sheet h3{margin:0;font-size:19px;font-weight:800}
+  .flash{animation:fl 1s 3}
+  @keyframes fl{50%{box-shadow:0 0 0 6px var(--bad)}}
+  .other{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;color:inherit}
+</style>
+</head>
+<body>
+<div class="m" id="app"><div class="skeleton" style="height:60px"></div></div>
+<div id="sheet"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fd = (o) => { const f = new FormData(); for (const k in o) f.append(k, o[k]); return f; };
+const SNAP = (window.PV_SRC && window.PV_SRC.snap) || ((id) => '/snap/' + id);
+const FULL = (window.PV_SRC && window.PV_SRC.page) ? 'index.html' : '/';
+const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
+const mmss = (s) => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const svg = (p) => `<svg viewBox="0 0 24 24">${p}</svg>`;
+const IC = { pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', run: '<circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v5M7 11l3-3 4 1 3 4h3"/>', here: '<path d="M20 6L9 17l-5-5"/>', siren: '<path d="M7 18v-6a5 5 0 0 1 10 0v6"/><path d="M5 21h14M12 3v2M4.2 6.2l1.4 1.4M19.8 6.2l-1.4 1.4"/>', ok: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>', phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>' };
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
+let ME = null, T = null, timer = null, heard = new Set(JSON.parse(sessionStorage.cg_heard || '[]')), beepT = null, audio = null;
+
+function beep(n = 3) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < n; i++) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35; o.frequency.value = i % 2 ? 660 : 990; o.connect(g); g.connect(audio.destination); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28); o.start(t); o.stop(t + 0.3); }
+  } catch (e) { /* no audio */ }
+  if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 600]);
+}
+async function boot() {
+  const m = await (await fetch('/api/me')).json();
+  ME = m.user;
+  if (!ME) {
+    $('app').innerHTML = `<div class="hd"><b>CamGuard guard app</b></div><form class="card pad" onsubmit="login();return false"><h2 style="font-size:20px;font-weight:800;margin-bottom:6px">Sign in</h2><p class="small muted" style="margin-bottom:14px">Use the guard account your supervisor gave you.</p>
+      <label class="field"><span>Username</span><input id="u" autocomplete="username"></label><label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password"></label><div class="err" id="e"></div><button class="btn primary block big">Sign in</button></form>`;
+    if (window.PV_SRC) { $('u').value = 'ali'; $('p').value = 'preview'; }
+    return;
+  }
+  load(); clearInterval(timer); timer = setInterval(load, 2000);
+  setInterval(() => document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = mmss(Date.now() / 1000 - +e.dataset.since); }), 1000);
+}
+async function login() { const r = await fetch('/api/login', { method: 'POST', body: fd({ username: $('u').value, password: $('p').value }) }); if (!r.ok) { $('e').textContent = (await r.json()).error; return; } boot(); }
+async function logout() { await fetch('/api/logout', { method: 'POST' }); boot(); }
+
+const STEP = [['dispatched', 'Alerted'], ['acknowledged', 'On the way'], ['on_scene', 'On scene'], ['verdict', 'Verdict'], ['closed', 'Closed']];
+function steps(r) {
+  const cur = STEP.findIndex((s) => s[0] === r.stage);
+  return `<div class="mini-track" style="grid-template-columns:repeat(5,1fr);--sc:var(--accent)">${STEP.map((s, n) => `<i class="${n <= cur ? 'done' : n === cur + 1 ? 'now' : ''}"></i>`).join('')}</div>
+    <div class="row-flex small muted" style="justify-content:space-between">${STEP.map((s, n) => `<span style="${n === cur ? 'color:var(--ink);font-weight:700' : ''}">${s[1]}</span>`).join('')}</div>`;
+}
+function action(i) {
+  const r = i.response;
+  if (r.stage === 'dispatched') return `<button class="go red" onclick="stage(${i.id},'acknowledged')">${svg(IC.run)}On my way</button>`;
+  if (r.stage === 'acknowledged') return `<button class="go" onclick="stage(${i.id},'on_scene')">${svg(IC.pin)}I'm there</button>`;
+  if (!r.verdict) return `<p style="font-weight:800;margin:0">What did you find?</p><div class="two"><button class="go red" onclick="realSheet(${i.id})">${svg(IC.siren)}Real incident<small>backup is called</small></button><button class="go green" onclick="normalSheet(${i.id})">${svg(IC.ok)}Normal<small>false alarm</small></button></div>`;
+  if (!r.closed) return `<div class="banner bad">${svg(IC.siren)}<span>Real incident. Backup and the supervisor are alerted.</span></div><button class="go green" onclick="closeSheet(${i.id})">${svg(IC.here)}Under control</button>`;
+  return '';
+}
+function taskCard(i, first) {
+  const r = i.response, threat = ['robbery', 'duress'].includes(i.kind), since = r.t.dispatched || i.t;
+  const chk = (r.stage === 'on_scene' || r.stage === 'verdict') && r.checklist.length ? `<div class="chk">${r.checklist.map((c, n) => `<label class="${c.done ? 'done' : ''}"><input type="checkbox" ${c.done ? 'checked' : ''} onchange="tick(${i.id},${n},this.checked)"><span>${esc(c.text)}</span></label>`).join('')}</div>` : '';
+  return `<div class="task ${first && !heard.has(i.id) ? 'flash' : ''}"><div class="band ${threat ? '' : i.kind === 'camera_offline' || i.kind === 'camera_tamper' || i.kind === 'video_fake' ? 'amber' : ''}"><span class="k">${r.stage === 'dispatched' ? 'Go now' : r.stage === 'acknowledged' ? 'On the way' : r.stage === 'on_scene' ? 'On scene' : 'Real incident'}${i.drill ? ' · drill' : ''}</span><span class="tmr" data-since="${since}">${mmss(Date.now() / 1000 - since)}</span></div>
+    ${i.has_snap ? `<img src="${SNAP(i.id)}" alt="What the camera saw (faces blurred)">` : ''}
+    <div class="body"><h2>${esc(i.title)}</h2><div class="where">${svg(IC.pin)}${esc(i.cam_name)}</div>
+    <div class="brief"><b>What to do:</b> ${esc(r.brief)}</div>${steps(r)}${action(i)}${chk}
+    ${T.duty_phone ? `<a class="go ghost" href="tel:${esc(T.duty_phone.replace(/\s/g, ''))}" style="height:52px;font-size:15px;text-decoration:none">${svg(IC.phone)}Call the control room</a>` : ''}</div></div>`;
+}
+async function load() {
+  const r = await fetch('/api/my/tasks'); if (r.status === 401) return boot();
+  T = await r.json();
+  if (document.querySelector('#dur[data-busy]') || $('sheet').innerHTML) return;
+  const act = T.active;
+  const fresh = act.filter((i) => !heard.has(i.id));
+  if (fresh.length) { beep(); clearInterval(beepT); beepT = setInterval(() => (T.active.some((i) => i.response.stage === 'dispatched') ? beep(2) : clearInterval(beepT)), 8000); }
+  const g = T.guard || {};
+  $('app').innerHTML = `<div class="hd"><span class="av c0">${esc((T.me || '?')[0])}</span><div class="grow"><b>${esc(T.me)}</b><div class="small muted">${esc(T.site)}${g.zone ? ' · ' + esc(g.zone) : ''}</div></div><button class="btn small" onclick="logout()">Sign out</button></div>
+    ${!T.guard ? '<div class="banner warn small">This account is not linked to a guard yet. Ask your supervisor to add your username to your guard profile.</div>' : ''}
+    ${act.length ? act.map((i, n) => (n === 0 ? taskCard(i, true) : `<a class="other" href="#" onclick="return false"><span class="chip bad">Also open</span><span class="grow ellip">${esc(i.title)}</span></a>`)).join('')
+      : `<div class="task done"><div class="band calm"><span class="k">All calm</span></div><div class="body"><h2>No alert for you</h2><p class="muted small" style="margin:0">Keep this page open. When a camera sees something near you, it appears here with a sound and vibration.</p></div></div>`}
+    ${T.recent.length ? `<div class="card"><div class="card-h"><h2>Earlier</h2></div><div class="list">${T.recent.map((i) => `<div class="item"><span class="grow"><span class="t">${esc(i.title)}</span><br><span class="s">${ago(i.t)} · ${i.response.verdict ? (i.response.verdict.real ? 'Real' : 'Normal: ' + esc(i.response.verdict.reason)) : 'Closed'}</span></span></div>`).join('')}</div></div>` : ''}
+    <div style="margin-top:auto"><p class="small muted" style="margin:0 0 8px">Hold for 2 seconds to send a silent alarm. Your phone makes no sound.</p><button class="duress" id="dur"><i id="durF"></i><span>Hold for silent alarm</span></button></div>
+    <p class="small muted" style="text-align:center">Supervisor? <a href="${FULL}">Open the full app</a></p>`;
+  act.forEach((i) => heard.add(i.id)); try { sessionStorage.cg_heard = JSON.stringify([...heard].slice(-200)); } catch (e) { /* private */ }
+  wire();
+}
+async function call(url, body, msg) { const r = await fetch(url, { method: 'POST', body: fd(body) }); const j = await r.json().catch(() => ({})); toast(j.error || msg || j.result || 'Sent'); $('sheet').innerHTML = ''; load(); return !j.error; }
+const stage = (id, s) => call(`/api/incident/${id}/stage`, { stage: s }, s === 'acknowledged' ? 'Control room knows you are on the way' : 'Control room knows you are there');
+const tick = (id, n, d) => fetch(`/api/incident/${id}/check`, { method: 'POST', body: fd({ idx: n, done: d ? 1 : 0 }) });
+function sheet(title, name, list, extra, onsubmit) {
+  $('sheet').innerHTML = `<div class="sheet" onclick="if(event.target===this)this.parentNode.innerHTML=''"><form onsubmit="return false"><h3>${title}</h3>${list ? `<div class="opts">${list.map((x) => `<label><input type="radio" name="${name}" value="${esc(x)}" required>${esc(x)}</label>`).join('')}</div>` : ''}
+    ${extra || ''}<label class="field"><span>Note (optional)</span><input name="note"></label><div class="two"><button type="button" class="go ghost" style="height:56px" onclick="$('sheet').innerHTML=''">Cancel</button><button class="go" style="height:56px" type="submit">Send</button></div></form></div>`;
+  const f = $('sheet').querySelector('form'); f.onsubmit = (e) => { e.preventDefault(); onsubmit(new FormData(f)); };
+}
+const realSheet = (id) => sheet('Real incident', '', null, '<p class="small muted" style="margin:0">The supervisor and backup are alerted at once. Stay safe and keep watching.</p>', (f) => call(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }, 'Backup is on the way'));
+const normalSheet = (id) => sheet('Why was it normal?', 'reason', T.false_reasons, '', (f) => call(`/api/incident/${id}/verdict`, { real: 0, reason: f.get('reason'), note: f.get('note') || '' }, 'Closed as normal. Thank you.'));
+const closeSheet = (id) => sheet('What was done?', 'action', T.real_actions, '', (f) => call(`/api/incident/${id}/close`, { action: f.get('action'), note: f.get('note') || '' }, 'Closed. Well done.'));
+function wire() {
+  const b = $('dur'), f = $('durF'); if (!b) return; let t0 = 0, raf = 0;
+  const stop = () => { cancelAnimationFrame(raf); f.style.width = '0'; delete b.dataset.busy; };
+  const step = () => { const p = Math.min(1, (performance.now() - t0) / 2000); f.style.width = p * 100 + '%'; if (p >= 1) { stop(); send(); } else raf = requestAnimationFrame(step); };
+  b.onpointerdown = (e) => { e.preventDefault(); b.dataset.busy = 1; t0 = performance.now(); raf = requestAnimationFrame(step); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+  b.oncontextmenu = (e) => e.preventDefault();
+}
+async function send() { const r = await fetch('/api/duress', { method: 'POST', body: fd({ note: '' }) }); toast(r.ok ? 'Sent quietly. Help is coming.' : 'Not sent. Use the radio.'); load(); }
+boot();
+</script>
+</body>
+</html>

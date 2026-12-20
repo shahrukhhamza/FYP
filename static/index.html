@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CamGuard AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<script>try{const t=localStorage.cg_theme;if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+
+<!-- ============ sign in / first run ============ -->
+<div id="auth" class="auth hide">
+  <aside class="auth-art">
+    <div class="brand"><span class="lg"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg></span>CamGuard AI</div>
+    <h1>Every camera watched. Every alarm checked by a person.</h1>
+    <p>Tampered cameras, weapons, suspicious behaviour and a sleepy control room, caught in seconds. Nothing goes out until someone on duty confirms it.</p>
+    <div class="uses"><span>Control rooms</span><span>Safe City centres</span><span>Hostels</span></div>
+    <div class="foot">Every event is kept in a tamper-evident evidence log.</div>
+  </aside>
+  <main class="auth-main">
+    <form id="loginBox" class="auth-card" onsubmit="login();return false">
+      <h2>Welcome back</h2>
+      <p class="muted">Sign in with the account your administrator made for you.</p>
+      <label class="field"><span>Username</span><input id="lu" autocomplete="username" autofocus></label>
+      <label class="field"><span>Password</span><span class="pw"><input id="lp" type="password" autocomplete="current-password"><button type="button" class="link" onclick="reveal('lp',this)">Show</button></span></label>
+      <div class="err" id="lerr" role="alert"></div>
+      <button class="btn primary block" type="submit">Sign in</button>
+    </form>
+    <form id="setupBox" class="auth-card hide" onsubmit="setup();return false">
+      <span class="chip sun">First run</span>
+      <h2>Create the administrator</h2>
+      <p class="muted">Nobody has an account yet. This person adds everyone else and chooses their roles.</p>
+      <label class="field"><span>Full name</span><input id="sn" autocomplete="name"></label>
+      <label class="field"><span>Username</span><input id="su" autocomplete="username" oninput="meter('sp','sm','sr','su')"></label>
+      <label class="field"><span>Password</span><span class="pw"><input id="sp" type="password" autocomplete="new-password" oninput="meter('sp','sm','sr','su')"><button type="button" class="link" onclick="reveal('sp',this)">Show</button></span></label>
+      <div class="pmeter"><i id="sm"></i></div><ul class="rules" id="sr"></ul>
+      <div class="err" id="serr" role="alert"></div>
+      <button class="btn primary block" type="submit">Create and sign in</button>
+    </form>
+  </main>
+</div>
+
+<!-- ============ app shell ============ -->
+<div id="shell" class="shell hide">
+  <nav class="rail" aria-label="Main">
+    <a class="logo" href="#live" aria-label="CamGuard home"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg></a>
+    <div id="nav" class="nav"></div>
+    <div class="rail-foot">
+      <button class="rail-btn" onclick="theme()" aria-label="Switch light or dark"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+      <a class="me" href="#account" id="meBtn" aria-label="My account"></a>
+    </div>
+  </nav>
+  <main class="main"><div id="alarm" class="alarmbar" role="alert" aria-live="assertive"></div><div id="page" class="page"></div></main>
+</div>
+
+<dialog id="dlg" class="dlg"><form method="dialog" id="dlgForm" onsubmit="return false"></form></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<div id="nudge"></div>
+<script src="/static/app.js"></script>
+<script src="/static/pages.js"></script>
+</body>
+</html>

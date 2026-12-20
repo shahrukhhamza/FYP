@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+python-multipart
+opencv-python-headless
+ultralytics
+numpy<2
+httpx
+psycopg[binary]>=3.1

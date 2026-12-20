@@ -1,0 +1,1380 @@
+"""CamGuard AI LIVE: AI camera watch for control rooms, Safe City centres and hostels.
+Real camera / video input, real detectors, a person confirms before anyone is called, tamper-evident evidence.
+Run:  python3 -m pip install -r requirements.txt   then   python3 app.py   and open http://localhost:8000
+A camera source can be: 0 (webcam), an rtsp:// or http:// stream URL, or a video file (uploaded or a path)."""
+import asyncio, base64, hashlib, itertools, json, os, shutil, threading, time, uuid
+from collections import deque
+import cv2, httpx, numpy as np
+from fastapi import FastAPI, File, UploadFile, Form, Depends, Request, Response, HTTPException
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from camguard import verify as vmod
+from camguard.detector import CameraMonitor, W, H
+from camguard.authenticity import AuthenticityMonitor
+from camguard.verify import Verifier, order_incidents
+from camguard.vault import Vault, verify_files
+from camguard.weapon import WeaponPlugin
+from camguard.auth import Auth, ROLES, password_problems
+from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
+from camguard.activity import SceneWatch
+from camguard import store
+from camguard import playbook as pbmod, escalation as escmod, cases as casemod, simulator, vision, response as resp
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.environ.get("DATA_DIR") or f"{BASE}/data"; UP = f"{DATA}/uploads"; SNAP = f"{DATA}/snaps"; CLIPS = f"{DATA}/clips"
+for d in (UP, SNAP, CLIPS): os.makedirs(d, exist_ok=True)
+SET_PATH = f"{DATA}/settings.json"
+app = FastAPI(title="CamGuard AI")
+app.mount("/static", StaticFiles(directory=f"{BASE}/static"), name="static")
+store.init()
+vault = Vault(f"{DATA}/vault.jsonl")
+auth = Auth(DATA)
+verifier = Verifier()
+weapon = WeaponPlugin()
+cams, events = {}, deque(maxlen=300)
+ANALYSE_FPS = 5.0
+PRE_S, POST_S = 5.0, 5.0                       # incident clip: seconds before and after
+io_lock = threading.Lock()
+
+
+def _key(path):
+    """Settings and records go to Postgres when DATABASE_URL is set; clip meta files stay beside their frames."""
+    rel = os.path.relpath(path, DATA).replace(os.sep, "/")
+    return None if not store.enabled or rel.startswith(("clips/", "uploads/", "snaps/")) else rel
+
+
+def jload(path, default):
+    k = _key(path)
+    if k:
+        try: v = store.kv_get(k, None)
+        except Exception as e: print("db read failed:", e); v = None
+        return default if v is None else v
+    try: return json.load(open(path))
+    except Exception: return default
+
+
+def jsave(path, obj):
+    k = _key(path)
+    if k:
+        with io_lock: store.kv_set(k, obj)
+        return
+    with io_lock:
+        tmp = path + ".tmp"; json.dump(obj, open(tmp, "w"), indent=1); os.replace(tmp, path)
+
+
+def need(perm):
+    """Route guard: the caller must have a valid session and a role that includes `perm`."""
+    def dep(request: Request):
+        u = auth.user_from_token(request.cookies.get("cg_session", ""))
+        if not u: raise HTTPException(401, "Please sign in")
+        if perm and perm not in ROLES[u["role"]]["perms"]: raise HTTPException(403, "Your role is not allowed to do this")
+        return u
+    return dep
+
+
+def has(u, perm): return perm in ROLES[u["role"]]["perms"]
+
+
+def need_any(*perms):
+    def dep(request: Request):
+        u = auth.user_from_token(request.cookies.get("cg_session", ""))
+        if not u: raise HTTPException(401, "Please sign in")
+        if not any(p in ROLES[u["role"]]["perms"] for p in perms): raise HTTPException(403, "Your role is not allowed to do this")
+        return u
+    return dep
+
+
+# ---------- site profile and settings ----------
+PROFILES = {
+    "control_room": {"label": "Control room", "text": "Monitoring centre: camera integrity, verified alerts and Staff Watch on every desk.",
+                     "staff": {"sleep_s": 20, "away_s": 60, "phone_s": 20, "look_s": 30, "grace_s": 20}, "scene": {"loiter_s": 90, "unattended_s": 90}},
+    "safe_city": {"label": "Safe City", "text": "Streets and public places: loitering, unattended bags, fights, restricted areas and tampered cameras.",
+                  "staff": {"sleep_s": 15, "away_s": 45, "phone_s": 15, "look_s": 30, "grace_s": 15}, "scene": {"loiter_s": 120, "unattended_s": 60}},
+    "hostel": {"label": "Hostel", "text": "Gates, corridors and boundary walls: after-hours entry, climbing, tailgating, loitering and fights.",
+               "staff": {"sleep_s": 20, "away_s": 60, "phone_s": 20, "look_s": 30, "grace_s": 20}, "scene": {"loiter_s": 60, "unattended_s": 120}},
+}
+
+
+def settings():
+    s = jload(SET_PATH, {})
+    s.setdefault("token", ""); s.setdefault("chat", ""); s.setdefault("profile", "control_room")
+    s.setdefault("site", "Main control room"); s.setdefault("duty_phone", "")
+    s.setdefault("staff", {}); s.setdefault("scene", {}); s.setdefault("auto_dispatch", True)
+    return s
+
+
+def profile_cfg(kind):
+    s = settings(); p = PROFILES.get(s["profile"], PROFILES["control_room"])
+    return {**p[kind], **{k: float(v) for k, v in s.get(kind, {}).items() if str(v).strip()}}
+
+
+def event(cam, text, level="info", kind=""):
+    e = {"t": time.time(), "cam": cam, "text": text, "level": level, "kind": kind}
+    events.appendleft(e)
+    vault.add("event", {"cam": cam, "text": text, "level": level})
+
+
+# ---------- incidents survive a restart ----------
+INC_PATH = f"{DATA}/incidents.json"
+_inc_dirty = threading.Event()
+
+
+def save_incidents(): _inc_dirty.set()
+
+
+def _inc_writer():
+    while True:
+        _inc_dirty.wait(); time.sleep(0.5); _inc_dirty.clear()
+        try: jsave(INC_PATH, list(verifier.incidents.values()))
+        except Exception: pass
+
+
+def load_incidents():
+    for i in jload(INC_PATH, []):
+        if i.get("status") == "escalating": i["status"] = "confirmed"
+        verifier.incidents[i["id"]] = i
+    used = set(verifier.incidents) | {r["data"].get("id", 0) for r in vault.records() if r["kind"] == "incident"} | \
+        {int(d) for d in os.listdir(CLIPS) if d.isdigit()}
+    vmod._ids = itertools.count(max(used, default=0) + 1)
+
+
+threading.Thread(target=_inc_writer, daemon=True).start()
+
+
+# ---------- camera health history (hourly uptime, kept 7 days) ----------
+HEALTH_PATH = f"{DATA}/health.json"
+HEALTH = jload(HEALTH_PATH, {})
+
+
+def health_tick(name, dt, up):
+    k = time.strftime("%Y%m%d%H"); h = HEALTH.setdefault(name, {}); b = h.setdefault(k, [0.0, 0.0])
+    b[1] += dt
+    if up: b[0] += dt
+
+
+def _health_writer():
+    while True:
+        time.sleep(30)
+        cut = time.strftime("%Y%m%d%H", time.localtime(time.time() - 7 * 86400))
+        for n in HEALTH: HEALTH[n] = {k: v for k, v in HEALTH[n].items() if k >= cut}
+        try: jsave(HEALTH_PATH, HEALTH)
+        except Exception: pass
+
+
+threading.Thread(target=_health_writer, daemon=True).start()
+
+# ---------- Staff Watch shift log ----------
+SHIFT_PATH = f"{DATA}/staffwatch.json"
+shiftlog = ShiftLog(jload(SHIFT_PATH, {}))
+def _shift_writer():
+    while True:
+        time.sleep(20)
+        try: jsave(SHIFT_PATH, shiftlog.d)
+        except Exception: pass
+
+
+threading.Thread(target=_shift_writer, daemon=True).start()
+
+
+def sha(b): return hashlib.sha256(b).hexdigest()
+
+
+class Cam:
+    def __init__(self, name, source, cid=None, cfg=None):
+        cfg = cfg or {}
+        self.id = cid or uuid.uuid4().hex[:6]; self.name = name; self.source = source
+        self.role = cfg.get("role", "scene"); self.operator = cfg.get("operator", "")
+        self.zones = cfg.get("zones", []); self.lines = cfg.get("lines", []); self.key_areas = cfg.get("key_areas", [])
+        self.is_file = isinstance(source, str) and os.path.isfile(source)
+        self.mon = CameraMonitor(self.id); self.auth = AuthenticityMonitor(self.id); self.apply_key_areas()
+        self.desk = DeskWatch(self.id, profile_cfg("staff")); self.scene = SceneWatch(self.id, profile_cfg("scene"))
+        self.jpg = None; self.raw = None; self.status = {"state": "connecting", "text": "Connecting", "metrics": {}}
+        self.checks = {"tamper": "ok", "frozen": "ok", "loop": "ok", "time": "ok", "key_areas": "ok"}
+        self.last_ok = None; self.offline_open = False; self.n = 0; self.stop = False
+        self.weapon_seen = 0; self.hu_seen = 0; self.hu = deque(maxlen=10); self.weapon_found = []
+        self.pose = self.det = None; self.people = []; self.alert_until = 0
+        self.ring = deque(maxlen=int(PRE_S * ANALYSE_FPS)); self.recording = {}   # incident id -> frames being collected
+        self.drift0 = None; self.drift = 0.0; self.last_health = time.time(); self.started = time.time()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def cfg(self):
+        return {"id": self.id, "name": self.name, "source": str(self.source), "role": self.role, "operator": self.operator,
+                "zones": self.zones, "lines": self.lines, "key_areas": self.key_areas}
+
+    def apply_key_areas(self):
+        """Key areas are drawn in 0..1 units; the tamper monitor wants boxes in its 320x180 analysis frame."""
+        self.mon.key_areas = {}; self.mon.area_votes = {}; self.mon.ref_std = {}
+        for a in self.key_areas:
+            xs, ys = [p[0] for p in a["pts"]], [p[1] for p in a["pts"]]
+            x, y = int(min(xs) * W), int(min(ys) * H); w, h = max(4, int((max(xs) - min(xs)) * W)), max(4, int((max(ys) - min(ys)) * H))
+            self.mon.key_areas[a.get("name") or a["id"]] = (x, y, w, h)
+
+    def open(self):
+        src = int(self.source) if str(self.source).isdigit() else self.source
+        return cv2.VideoCapture(src)
+
+    def run(self):
+        cap = self.open(); fps = (cap.get(cv2.CAP_PROP_FPS) or 12) if self.is_file else 12
+        if not fps or fps > 60: fps = 12
+        nxt = 0.0
+        while not self.stop:
+            ok, fr = cap.read()
+            now = time.time()
+            self.health(now)
+            if not ok:
+                if self.is_file:                       # loop an uploaded clip
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0); self.mon.reset(); self.auth.reset(); self.apply_key_areas(); continue
+                if self.last_ok is None or now - self.last_ok > 3:
+                    self.status = {"state": "offline", "text": "Offline: no video", "metrics": {}}
+                    if not self.offline_open:
+                        self.offline_open = True
+                        inc = verifier.new("camera_offline", f"{self.name}: camera offline", "confirmed", self.id, "No video for 3 seconds. The cable, power or network may have been cut.")
+                        self.raise_incident(inc, None)
+                    cap.release(); time.sleep(2); cap = self.open()
+                time.sleep(0.2); continue
+            if fr.shape[1] > 960: fr = cv2.resize(fr, (960, int(960 * fr.shape[0] / fr.shape[1])))
+            self.last_ok = now; self.offline_open = False
+            if self.is_file: time.sleep(1.0 / fps)
+            else: self.time_check(cap, now)
+            self.raw = fr
+            if now < nxt: continue
+            nxt = now + 1.0 / ANALYSE_FPS
+            try: self.analyse(fr, now)
+            except Exception as e:
+                self.status = {"state": "warn", "text": f"Analysis error: {type(e).__name__}", "metrics": {}}
+                self.jpg = cv2.imencode(".jpg", fr, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+        cap.release()
+
+    def health(self, now):
+        dt = now - self.last_health
+        if dt >= 1.0:
+            health_tick(self.name, min(dt, 5.0), self.last_ok is not None and now - self.last_ok < 3); self.last_health = now
+
+    def time_check(self, cap, now):
+        """E8-US3: the stream's own clock must move with the wall clock. A replayed or delayed recording drifts."""
+        pos = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+        if pos <= 0: return
+        d = now - pos
+        if self.drift0 is None or now - self.started < 10: self.drift0 = d; return
+        self.drift = d - self.drift0
+        bad = abs(self.drift) > 10
+        self.checks["time"] = "bad" if bad else "ok"
+        inc = verifier.tamper(self.id, "timestamp", "confirmed" if bad else None, 0, kind="video_fake")
+        if inc:
+            inc["detail"] = f"The camera's clock is {abs(self.drift):.0f} s {'behind' if self.drift > 0 else 'ahead of'} real time. The video may be a replay or delayed."
+            self.raise_incident(inc, self.raw)
+
+    # ----- analysis -----
+    def models(self):
+        if self.pose is None: self.pose = vision.yolo("yolov8n-pose.pt") or False
+        if self.det is None: self.det = vision.yolo("yolov8n.pt") or False
+
+    def run_pose(self, fr, track):
+        if not self.pose: return []
+        r = (self.pose.track(fr, persist=True, imgsz=480, conf=0.3, verbose=False, classes=[0]) if track
+             else self.pose.predict(fr, imgsz=480, conf=0.3, verbose=False))[0]
+        if r.boxes is None or r.keypoints is None: return []
+        ids = r.boxes.id.int().cpu().tolist() if r.boxes.id is not None else list(range(len(r.boxes)))
+        return list(zip(ids, r.boxes.xyxy.cpu().numpy().tolist(), r.keypoints.data.cpu().numpy()))
+
+    def analyse(self, fr, now):
+        a = self.mon.analyse(fr); self.n += 1
+        au = self.auth.analyse(fr, now) if not self.is_file else {"frozen": False, "loop": False}   # a looping clip would look like a replay
+        state, text = "ok", "Normal"
+        self.checks.update({"tamper": "ok", "frozen": "bad" if au["frozen"] else "ok", "loop": "bad" if au["loop"] else "ok",
+                            "key_areas": "bad" if a.get("blocked_areas") else "ok"})
+        marks = []
+        if a["warming"]: state, text = "connecting", "Learning the normal view"
+        else:
+            for t in ("blackout", "cover", "blur", "move", "glare"):
+                lvl = self.mon.level(t, a["votes"])
+                inc = verifier.tamper(self.id, t, lvl, a["votes"][t])
+                if lvl in ("likely", "confirmed"):
+                    state, text = "tamper", f"Tamper: {t}"; self.checks["tamper"] = "bad"
+                    if inc: self.raise_incident(inc, fr)
+                elif lvl == "possible" and state == "ok": state, text = "warn", f"Possible {t}"; self.checks["tamper"] = "warn"
+            for area in self.key_areas:
+                nm = area.get("name") or area["id"]; blocked = nm in a.get("blocked_areas", [])
+                inc = verifier.tamper(self.id, f"key area '{nm}' blocked", "likely" if blocked else None, 0)
+                if blocked and state == "ok": state, text = "warn", f"Key area blocked: {nm}"
+                if inc:
+                    inc["detail"] = f"Something is blocking the key area '{nm}' while the rest of the view is normal."; self.raise_incident(inc, fr)
+            for k in ("frozen", "loop"):
+                lvl = "confirmed" if au[k] else None
+                inc = verifier.tamper(self.id, k, lvl, 0, kind="video_fake")
+                if au[k]:
+                    state, text = "tamper", f"Fake video: {k}"
+                    if inc: self.raise_incident(inc, fr)
+            if self.role == "desk": state, text = self.analyse_desk(fr, now, state, text, marks)
+            else: state, text = self.analyse_scene(fr, now, state, text, marks)
+        self.status = {"state": state, "text": text, "metrics": a["metrics"]}
+        self.draw(fr, now, marks)
+
+    def analyse_scene(self, fr, now, state, text, marks):
+        if weapon.model is not None and self.n % 3 == 0:
+            found = weapon.detect(fr); self.weapon_found = found
+            if weapon.vote(self.id, bool(found)):
+                self.weapon_seen = now
+                sig = verifier.signal("weapon", self.id)
+                if sig[0]: self.raise_incident(sig[0], fr)
+        self.models()
+        if self.n % 2 == 0:
+            self.people = self.run_pose(fr, track=True)
+            hu = any(min(k[9][2], k[10][2], k[5][2], k[6][2]) > 0.3 and k[9][1] < (k[5][1] + k[6][1]) / 2 and k[10][1] < (k[5][1] + k[6][1]) / 2
+                     for _, _, k in self.people)
+            self.hu.append(1 if hu else 0)
+            if sum(self.hu) >= 4:                      # sustained for about two seconds
+                if now - self.hu_seen > 30: event(self.name, "Hands raised: a possible signal that needs a person to check", "warn", "posture")
+                self.hu_seen = now
+                sig = verifier.signal("posture", self.id)
+                if sig[0]: self.raise_incident(sig[0], fr)
+            bags = []
+            if self.det and self.n % 4 == 0:
+                r = self.det.track(fr, persist=True, imgsz=480, conf=0.35, verbose=False, classes=[24, 26, 28])[0]
+                if r.boxes is not None and r.boxes.id is not None:
+                    bags = list(zip(r.boxes.id.int().cpu().tolist(), r.boxes.xyxy.cpu().numpy().tolist(), r.boxes.cls.int().cpu().tolist()))
+            found = self.scene.step(self.people, bags if (self.det and self.n % 4 == 0) else None, fr.shape[1], fr.shape[0], self.zones, self.lines, now)
+            for f in found:
+                inc = verifier.new("suspicious", f"{self.name}: {f['title']}", f["level"], self.id,
+                                   f"{f['title']}. Seen by the {f['rule']} rule on {self.name}.")
+                inc["rule"] = f["rule"]; self.alert_until = now + 4
+                self.raise_incident(inc, fr)
+                if f["rule"] in ("fight", "climb"):          # a fight or climb next to a weapon signal raises the robbery grade
+                    verifier.signal("posture", self.id)
+        marks += self.scene.marks
+        if now < self.alert_until and state == "ok": state, text = "warn", "Suspicious activity"
+        if now - self.hu_seen < 3 and state == "ok": state, text = "warn", "Possible hands up"
+        if now - self.weapon_seen < 3 and state == "ok": state, text = "warn", "Possible weapon"
+        return state, text
+
+    def analyse_desk(self, fr, now, state, text, marks):
+        self.models()
+        if self.n % 2 == 0:
+            people = [(b, k) for _, b, k in self.run_pose(fr, track=False)]
+            phones = []
+            if self.det:
+                r = self.det.predict(fr, imgsz=480, conf=0.3, verbose=False, classes=[67])[0]
+                phones = r.boxes.xyxy.cpu().numpy().tolist() if r.boxes is not None else []
+            zone = next((z["pts"] for z in self.zones if z.get("type") == "desk"), None)
+            prev = self.desk.state
+            for kind, st, dur in self.desk.step(people, phones, fr, now, zone):
+                who = self.operator or self.name
+                if kind == "nudge":
+                    shiftlog.count(time.strftime("%Y-%m-%d"), self.name, self.operator, "nudges")
+                    event(self.name, f"Nudge to {who}: {DESK_LABEL[st].lower()} for {int(dur)} s", "warn", "staff")
+                elif kind == "escalate":
+                    shiftlog.count(time.strftime("%Y-%m-%d"), self.name, self.operator, "escalations")
+                    inc = verifier.new("staff", f"{who}: {DESK_LABEL[st].lower()}", "likely", self.id,
+                                       f"{who} at {self.name} has been '{DESK_LABEL[st].lower()}' for {int(dur)} s and did not respond to the nudge.")
+                    inc["operator"] = self.operator; inc["desk_state"] = st
+                    self.raise_incident(inc, fr)
+                elif kind == "recovered":
+                    event(self.name, f"{who} is back to normal after the nudge", "info", "staff")
+            if self.desk.box is not None: marks.append(self.desk.box)
+        dt = 1.0 / ANALYSE_FPS
+        if self.desk.state != "starting": shiftlog.add(time.strftime("%Y-%m-%d"), self.name, self.operator, self.desk.state, dt)
+        if state == "ok":
+            st = self.desk.state
+            if st == "attentive": text = "Operator attentive"
+            elif st != "starting": state, text = "warn", DESK_LABEL[st]
+            else: text = "Watching the desk"
+        return state, text
+
+    def draw(self, fr, now, marks):
+        """The picture people see: no text burned in, just thin zone outlines and boxes around what matters."""
+        vis = fr.copy(); h, w = vis.shape[:2]
+        for z in self.zones + self.key_areas:
+            pts = np.array([[int(x * w), int(y * h)] for x, y in z.get("pts", [])], np.int32)
+            if len(pts) >= 3:
+                col = {"restricted": (60, 60, 230), "curfew": (40, 140, 240), "loiter": (40, 190, 240), "entry": (200, 160, 40), "desk": (120, 200, 90)}.get(z.get("type"), (220, 220, 220))
+                cv2.polylines(vis, [pts], True, col, 1, cv2.LINE_AA)
+        for ln in self.lines:
+            if len(ln.get("pts", [])) == 2:
+                (x1, y1), (x2, y2) = ln["pts"]; cv2.line(vis, (int(x1 * w), int(y1 * h)), (int(x2 * w), int(y2 * h)), (60, 60, 230), 2, cv2.LINE_AA)
+        for d in self.weapon_found if now - self.weapon_seen < 3 else []:
+            x1, y1, x2, y2 = d["box"]; cv2.rectangle(vis, (x1, y1), (x2, y2), (40, 40, 230), 2)
+        for b in marks:
+            col = (90, 200, 120) if self.role == "desk" and self.desk.state == "attentive" else (40, 150, 245)
+            cv2.rectangle(vis, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])), col, 2, cv2.LINE_AA)
+        self.jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 72])[1].tobytes()
+        small = cv2.imencode(".jpg", cv2.resize(fr, (640, int(640 * h / w))), [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+        self.ring.append((now, small))
+        for iid, rec in list(self.recording.items()):
+            rec["frames"].append((now, small))
+            if now - rec["t0"] >= POST_S: del self.recording[iid]; threading.Thread(target=finish_clip, args=(iid, rec), daemon=True).start()
+
+    def raise_incident(self, inc, frame):
+        inc["cam_name"] = self.name; inc["title"] = inc["title"].replace(self.id, self.name)
+        if inc["kind"] in ("camera_tamper", "video_fake", "camera_offline", "staff"):
+            same = next((i for i in list(verifier.incidents.values()) if i is not inc and i["status"] == "pending_confirm"
+                         and i["title"] == inc["title"]), None)
+            if same:        # the same problem again before anyone decided: one alert that says "again", not a pile
+                verifier.incidents.pop(inc["id"], None)
+                same["repeats"] = same.get("repeats", 0) + 1; same["t_last"] = time.time()
+                same.setdefault("timeline", []).append({"t": time.time(), "what": "Seen again"}); save_incidents()
+                return
+        data = {"id": inc["id"], "kind": inc["kind"], "title": inc["title"], "level": inc["level"], "cam": self.name}
+        if frame is not None:
+            p = f"{SNAP}/incident_{inc['id']}.jpg"; ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
+            open(p, "wb").write(buf.tobytes()); inc["snap"] = p; data["snapshot_sha256"] = sha(buf.tobytes())
+            cv2.imwrite(f"{SNAP}/incident_{inc['id']}_b.jpg", vision.blur_faces(frame))
+            self.recording[inc["id"]] = {"t0": time.time(), "frames": list(self.ring), "cam": self.name}
+        inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Detected: {inc['detail']}"})
+        vault.add("incident", data); save_incidents()
+        event(self.name, f"{inc['title']}: waiting for a person to confirm", "alert", inc["kind"])
+        start_response(inc)
+
+
+def finish_clip(iid, rec):
+    """Writes the incident clip (5 s before, 5 s after) as numbered JPEGs, a face-blurred copy, and its hash."""
+    d = f"{CLIPS}/{iid}"; os.makedirs(d, exist_ok=True); h = hashlib.sha256()
+    frames = rec["frames"]
+    for n, (t, jpg) in enumerate(frames):
+        open(f"{d}/{n:03d}.jpg", "wb").write(jpg); h.update(jpg)
+        img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        cv2.imwrite(f"{d}/b{n:03d}.jpg", vision.blur_faces(img), [cv2.IMWRITE_JPEG_QUALITY, 70])
+    t_inc = rec["t0"]
+    meta = {"incident": iid, "frames": len(frames), "fps": ANALYSE_FPS, "t": [round(t - t_inc, 2) for t, _ in frames], "sha256": h.hexdigest()}
+    jsave(f"{d}/meta.json", meta)
+    vault.add("clip", {"incident": iid, "frames": len(frames), "sha256": meta["sha256"]})
+    inc = verifier.incidents.get(iid)
+    if inc: inc["clip"] = len(frames); save_incidents()
+
+
+def verify_clips():
+    problems = []
+    for r in vault.records():
+        if r["kind"] != "clip": continue
+        iid = r["data"]["incident"]; d = f"{CLIPS}/{iid}"; h = hashlib.sha256()
+        try:
+            for n in range(r["data"]["frames"]): h.update(open(f"{d}/{n:03d}.jpg", "rb").read())
+            if h.hexdigest() != r["data"]["sha256"]: problems.append({"incident": iid, "problem": "clip edited"})
+        except FileNotFoundError: problems.append({"incident": iid, "problem": "clip deleted"})
+    return problems
+
+
+# ---------- alert delivery ----------
+def send_telegram(inc, who, to=None):
+    s = settings()
+    if not s["token"] or not s["chat"]:
+        return "not sent: Telegram is not set up (token / chat id missing)"
+    text = (f"CamGuard AI ALERT ({s['site']})\n{inc['title']}\nLevel: {inc['level']}\nWhy: {inc['detail']}\n"
+            f"{'For: ' + to + chr(10) if to else ''}Confirmed by: {who}\nTime: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(inc['t']))}")
+    try:
+        url = f"https://api.telegram.org/bot{s['token']}"
+        snap = inc.get("snap")
+        if snap and os.path.exists(snap.replace(".jpg", "_b.jpg")): snap = snap.replace(".jpg", "_b.jpg")
+        if snap and os.path.exists(snap):
+            r = httpx.post(url + "/sendPhoto", data={"chat_id": s["chat"], "caption": text}, files={"photo": open(snap, "rb")}, timeout=20)
+        else:
+            r = httpx.post(url + "/sendMessage", data={"chat_id": s["chat"], "text": text}, timeout=20)
+        return "sent to Telegram" if r.status_code == 200 else f"Telegram refused: {r.status_code} {r.text[:80]}"
+    except Exception as e:
+        return f"not sent: {type(e).__name__} (no internet?)"
+
+
+# ---------- single image / clip check ----------
+def judge_frame(bgr):
+    g = cv2.cvtColor(cv2.resize(bgr, (W, H)), cv2.COLOR_BGR2GRAY)
+    mean, std = float(g.mean()), float(g.std()); lap = float(cv2.Laplacian(g, cv2.CV_64F).var()); sat = float((g >= 250).mean())
+    if mean < 25: v = "blackout (camera dark or lens fully covered)"
+    elif sat > 0.45 or (mean > 180 and std < 40): v = "glare (too bright, washed out)"
+    elif std < 14: v = "cover (lens blocked, flat picture)"
+    elif lap < 300: v = "blur (picture has lost detail)"
+    else: v = "normal"
+    return v, {"brightness": round(mean, 1), "contrast": round(std, 1), "sharpness": round(lap, 1), "saturated": round(sat, 3)}
+
+
+@app.post("/api/check")
+async def check(file: UploadFile = File(...), u=Depends(need("check"))):
+    raw = await file.read(); path = f"{UP}/check_{uuid.uuid4().hex[:6]}_{os.path.basename(file.filename or 'x')}"
+    open(path, "wb").write(raw)
+    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    if img is not None:
+        v, m = judge_frame(img)
+        found = weapon.detect(img) if weapon.model is not None else []
+        vis = img.copy()
+        for d in found:
+            x1, y1, x2, y2 = d["box"]; cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 0, 255), 3)
+        small = cv2.resize(vis, (640, int(640 * vis.shape[0] / vis.shape[1])))
+        b64 = "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", small)[1].tobytes()).decode()
+        wtxt = (f"Weapon-like object found ({len(found)}, best confidence {max(d['conf'] for d in found)}). This is only a possible signal; a person must check." if found
+                else "No weapon found.")
+        return {"kind": "image", "verdict": v, "metrics": m, "weapon": wtxt, "image": b64, "note": "One picture has no normal view to compare with, so the limits are tuned to a 640x480 camera."}
+    cap = cv2.VideoCapture(path); fps = cap.get(cv2.CAP_PROP_FPS) or 12
+    if not fps or fps > 60: fps = 12
+    mon = CameraMonitor("check"); step = max(1, int(round(fps / ANALYSE_FPS))); i = n = 0; first = {}; worst = {}
+    while True:
+        ok, fr = cap.read()
+        if not ok: break
+        if i % step == 0:
+            a = mon.analyse(fr); n += 1
+            if not a["warming"]:
+                for t in ("blackout", "cover", "blur", "move", "glare"):
+                    lvl = mon.level(t, a["votes"])
+                    if lvl in ("likely", "confirmed"):
+                        first.setdefault(t, round(i / fps, 1)); worst[t] = lvl
+        i += 1
+    if n == 0: return JSONResponse({"error": "This file is neither a picture nor a video I can read."}, 400)
+    return {"kind": "video", "seconds": round(i / fps, 1), "verdict": "normal" if not first else "tamper found",
+            "events": [{"type": t, "first_at_s": s, "level": worst[t]} for t, s in first.items()],
+            "note": "The first 5 seconds are used to learn the normal view, so tampering from second 0 is not seen as a change."}
+
+
+# ---------- cameras ----------
+def cam_json(c):
+    j = {"id": c.id, "name": c.name, "source": "uploaded clip" if c.is_file else str(c.source), "is_file": c.is_file,
+         "role": c.role, "operator": c.operator, "zones": c.zones, "lines": c.lines, "key_areas": c.key_areas,
+         "checks": c.checks, "drift_s": round(c.drift, 1), **c.status}
+    if c.role == "desk": j["desk"] = c.desk.view(time.time())
+    return j
+
+
+CAMS_PATH = f"{DATA}/cameras.json"
+
+
+def save_cams(): jsave(CAMS_PATH, [c.cfg() for c in cams.values()])
+
+
+def load_cams():
+    for s in jload(CAMS_PATH, []):
+        c = Cam(s["name"], s["source"], s.get("id"), s); cams[c.id] = c
+
+
+@app.post("/api/camera")
+def add_camera(name: str = Form(""), source: str = Form(""), role: str = Form("scene"), operator: str = Form(""), u=Depends(need("cameras"))):
+    if not source.strip(): return JSONResponse({"error": "Give a source"}, 400)
+    c = Cam(name.strip() or f"Camera {len(cams) + 1}", source.strip(), cfg={"role": role if role in ("scene", "desk") else "scene", "operator": operator.strip()})
+    cams[c.id] = c; save_cams(); event(c.name, "Camera added"); return {"ok": True, "id": c.id}
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...), name: str = Form(""), role: str = Form("scene"), operator: str = Form(""), u=Depends(need("cameras"))):
+    p = f"{UP}/{uuid.uuid4().hex[:6]}_{os.path.basename(file.filename or 'clip.mp4')}"
+    open(p, "wb").write(await file.read())
+    c = Cam(name.strip() or os.path.basename(file.filename or "clip"), p, cfg={"role": role if role in ("scene", "desk") else "scene", "operator": operator.strip()})
+    cams[c.id] = c; save_cams(); event(c.name, "Recorded clip added as a camera"); return {"ok": True, "id": c.id}
+
+
+@app.post("/api/camera/{cid}/config")
+async def cam_config(cid: str, request: Request, u=Depends(need("cameras"))):
+    """Name, role (scene or desk), operator, zones, lines and key areas. Shapes are lists of [x, y] in 0..1."""
+    c = cams.get(cid)
+    if not c: return JSONResponse({"error": "No such camera"}, 404)
+    j = await request.json()
+    def shapes(lst, kinds, npts):
+        out = []
+        for z in lst or []:
+            pts = [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))] for x, y in z.get("pts", [])][:24]
+            if z.get("type") not in kinds or len(pts) < npts: continue
+            out.append({"id": str(z.get("id") or uuid.uuid4().hex[:6])[:12], "type": z["type"], "name": str(z.get("name", ""))[:40], "pts": pts,
+                        **{k: str(z[k])[:5] for k in ("start", "end") if z.get(k)}, **({"seconds": float(z["seconds"])} if z.get("seconds") else {})})
+        return out
+    if "name" in j and str(j["name"]).strip():
+        old = c.name; c.name = str(j["name"]).strip()[:60]
+        if old != c.name and old in HEALTH: HEALTH[c.name] = HEALTH.pop(old)
+    if j.get("role") in ("scene", "desk"): c.role = j["role"]
+    if "operator" in j: c.operator = str(j["operator"]).strip()[:40]
+    if "zones" in j: c.zones = shapes(j["zones"], ("restricted", "curfew", "loiter", "entry", "desk"), 3)
+    if "lines" in j: c.lines = shapes(j["lines"], ("boundary",), 2)
+    if "key_areas" in j: c.key_areas = shapes(j["key_areas"], ("key",), 3); c.apply_key_areas()
+    c.scene = SceneWatch(c.id, profile_cfg("scene"))
+    save_cams(); vault.add("config", {"camera": c.name, "by": u["username"], "zones": len(c.zones), "lines": len(c.lines), "key_areas": len(c.key_areas), "role": c.role})
+    return cam_json(c)
+
+
+@app.delete("/api/camera/{cid}")
+def del_camera(cid: str, u=Depends(need("cameras"))):
+    c = cams.pop(cid, None)
+    if c: c.stop = True; save_cams(); event(c.name, "Camera removed")
+    return {"ok": bool(c)}
+
+
+@app.get("/stream/{cid}")
+def stream(cid: str, u=Depends(need("view"))):
+    def gen():
+        last = None
+        while cid in cams:
+            j = cams[cid].jpg
+            if j is not None and j is not last:
+                last = j; yield b"--f\r\nContent-Type: image/jpeg\r\n\r\n" + j + b"\r\n"
+            time.sleep(0.1)
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=f")
+
+
+@app.get("/still/{cid}")
+def still(cid: str, u=Depends(need("view"))):
+    """The latest analysed picture. The browser refreshes it a few times a second: unlike an MJPEG stream it holds no
+    connection open, so a wall of 16 cameras does not hit the browser's limit of 6 connections per server."""
+    c = cams.get(cid)
+    if not c or c.jpg is None: return Response(status_code=404)
+    return Response(c.jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/frame/{cid}")
+def frame(cid: str, u=Depends(need("view"))):
+    """One clean still (no drawings) for the zone editor."""
+    c = cams.get(cid)
+    if not c or c.raw is None: return JSONResponse({}, 404)
+    return Response(cv2.imencode(".jpg", c.raw, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes(), media_type="image/jpeg")
+
+
+# ---------- guards ----------
+GUARDS_PATH = f"{DATA}/guards.json"
+GUARD_FIELDS = ("name", "title", "phone", "radio", "shift", "zone", "status", "step", "notes", "username")
+
+
+def guards(): return jload(GUARDS_PATH, [])
+
+
+@app.get("/api/guards")
+def list_guards(u=Depends(need("view"))): return guards()
+
+
+@app.post("/api/guards")
+async def save_guard(request: Request, u=Depends(need("users"))):
+    f = await request.form()
+    gs = guards(); gid = f.get("id") or ""
+    g = next((x for x in gs if x["id"] == gid), None)
+    if g is None:
+        g = {"id": uuid.uuid4().hex[:8], "created": time.time()}; gs.append(g)
+    for k in GUARD_FIELDS:
+        if k in f: g[k] = str(f.get(k)).strip()[:200]
+    if "cams" in f: g["cams"] = [x.strip() for x in str(f.get("cams")).split("\n") if x.strip()]
+    g.setdefault("cams", [])
+    if not g.get("name"): return JSONResponse({"error": "Give the person a name"}, 400)
+    jsave(GUARDS_PATH, gs); vault.add("account", {"action": "guard saved", "guard": g["name"], "by": u["username"]}); return g
+
+
+@app.delete("/api/guards/{gid}")
+def delete_guard(gid: str, u=Depends(need("users"))):
+    gs = guards(); g = next((x for x in gs if x["id"] == gid), None)
+    if not g: return JSONResponse({"error": "No such guard"}, 404)
+    jsave(GUARDS_PATH, [x for x in gs if x["id"] != gid]); vault.add("account", {"action": "guard deleted", "guard": g["name"], "by": u["username"]}); return {"ok": True}
+
+
+# ---------- live state ----------
+def inc_public(i):
+    return {k: v for k, v in i.items() if k != "snap"} | {"cam_name": i.get("cam_name", i["cam"]), "has_snap": bool(i.get("snap"))}
+
+
+def state_for(u):
+    inc = order_incidents(list(verifier.incidents.values()))
+    s = settings()
+    return {"cams": [cam_json(c) for c in cams.values()], "events": list(events)[:60],
+            "incidents": [inc_public(i) for i in inc[:200]],
+            "telegram": bool(s["token"] and s["chat"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
+            "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""),
+            "models": {"pose": "yolov8n-pose" if not vision.MODEL_ERR.get("yolov8n-pose.pt") else "unavailable: " + vision.MODEL_ERR["yolov8n-pose.pt"]},
+            "t": time.time()}
+
+
+@app.get("/api/state")
+def state(u=Depends(need("view"))): return state_for(u)
+
+
+@app.get("/api/live")
+def live(request: Request, u=Depends(need("view"))):
+    """Server-Sent Events: the same state as /api/state, pushed every second, so the page never polls."""
+    def gen():
+        last = None; end = time.time() + 3600
+        while time.time() < end:
+            s = json.dumps(state_for(u), default=str)
+            body = s[:s.rfind(',"t":')]
+            if body != last: last = body; yield f"data: {s}\n\n"
+            else: yield ": ping\n\n"
+            time.sleep(1.0)
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------- incidents: evidence, decision, escalation, police ----------
+UNMASK = {}        # (user id, incident id) -> expiry time
+
+
+def unmasked(u, iid): return UNMASK.get((u["id"], iid), 0) > time.time()
+
+
+@app.get("/snap/{iid}")
+def snap(iid: int, u=Depends(need_any("view", "respond"))):
+    if not has(u, "view") and not assigned_to(u, verifier.incidents.get(iid)): return JSONResponse({}, 403)
+    p = f"{SNAP}/incident_{iid}.jpg"; b = f"{SNAP}/incident_{iid}_b.jpg"
+    if not unmasked(u, iid) and os.path.exists(b): p = b
+    return FileResponse(p) if os.path.exists(p) else JSONResponse({}, 404)
+
+
+@app.get("/api/clip/{iid}")
+def clip_meta(iid: int, u=Depends(need("view"))):
+    m = jload(f"{CLIPS}/{iid}/meta.json", None)
+    if not m: return JSONResponse({"error": "No clip yet" if iid in verifier.incidents else "No such incident"}, 404)
+    return {**m, "unmasked": unmasked(u, iid)}
+
+
+@app.get("/clip/{iid}/{n}")
+def clip_frame(iid: int, n: int, u=Depends(need("view"))):
+    p = f"{CLIPS}/{iid}/{n:03d}.jpg" if unmasked(u, iid) else f"{CLIPS}/{iid}/b{n:03d}.jpg"
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=300"}) if os.path.exists(p) else JSONResponse({}, 404)
+
+
+@app.post("/api/incident/{iid}/unmask")
+def unmask(iid: int, reason: str = Form(""), u=Depends(need("decide"))):
+    if len(reason.strip()) < 8: return JSONResponse({"error": "Write why you need to see faces (at least a short sentence)"}, 400)
+    UNMASK[(u["id"], iid)] = time.time() + 15 * 60
+    vault.add("unmask", {"incident": iid, "by": u["username"], "reason": reason.strip()[:300]})
+    inc = verifier.incidents.get(iid)
+    if inc: inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Faces unmasked by {u['username']}: {reason.strip()[:120]}"}); save_incidents()
+    return {"ok": True, "minutes": 15}
+
+
+HUBS = {}
+
+
+class LiveHub(escmod.Hub):
+    """The escalation hub with real Telegram delivery when it is set up; SMS and calls stay simulated."""
+    def __init__(self, inc, playbook):
+        self.inc = inc
+        super().__init__(self.log_step, playbook)
+
+    def log_step(self, kind, data):
+        vault.add(kind, data)
+        txt = data.get("result", "")
+        sim = data.get("via") in ("sms", "call") or (data.get("via") == "telegram" and not settings()["token"])
+        if sim and txt == "delivered": txt = "delivered (simulated)"
+        if data.get("to"): txt = f"{data['to']} via {data.get('via', '')}: {txt}".replace(" via : ", ": ")
+        self.inc.setdefault("escalation", []).append({"t": time.time(), "text": txt}); save_incidents()
+
+    async def send(self, iid, person, channel):
+        ok = await super().send(iid, person, channel)
+        if ok and channel == "telegram" and settings()["token"]:
+            res = await asyncio.to_thread(send_telegram, self.inc, self.inc.get("by", ""), person)
+            self.inc.setdefault("escalation", []).append({"t": time.time(), "text": f"Telegram: {res}"})
+        return ok
+
+
+def playbook_for(kind):
+    for p in playbooks():
+        if kind in p.get("applies", []) or "all" in p.get("applies", []): return p
+    return playbooks()[0]
+
+
+def start_escalation(inc):
+    pb = playbook_for(inc["kind"]); hub = LiveHub(inc, pb); HUBS[inc["id"]] = hub
+    inc["status"] = "escalating"; inc["playbook"] = pb["name"]; save_incidents()
+    def run():
+        res = asyncio.run(hub.run(inc["id"]))
+        inc["status"] = "confirmed"; inc["escalation_result"] = res; save_incidents()
+    threading.Thread(target=run, daemon=True).start()
+
+
+
+# ---------- incident response: guard dispatch, progress, verdict, close ----------
+def my_guard(u):
+    """The guard profile linked to this account (by username, else by full name)."""
+    for g in guards():
+        if g.get("username") and g["username"].lower() == u["username"].lower(): return g
+    for g in guards():
+        if g.get("name", "").lower() == (u.get("full_name") or "").lower(): return g
+    return None
+
+
+def assigned_to(u, inc):
+    if not inc or not inc.get("response") or not inc["response"].get("guard"): return False
+    g = inc["response"]["guard"]; mg = my_guard(u)
+    return bool((mg and mg.get("id") == g.get("id")) or (g.get("username") and g["username"].lower() == u["username"].lower()))
+
+
+def tell_guard(inc, guard, text):
+    """Phone app shows it at once (it polls). Telegram goes out for real when set up; SMS stays simulated."""
+    r = inc["response"]; s = settings()
+    inc.setdefault("escalation", []).append({"t": time.time(), "text": f"{guard['name']} via phone app: delivered"})
+    inc["escalation"].append({"t": time.time(), "text": f"{guard['name']} via sms: delivered (simulated)"})
+    vault.add("dispatch", {"incident": inc["id"], "to": guard["name"], "text": text[:200]})
+    if s["token"] and s["chat"]:
+        def go():
+            res = send_telegram({**inc, "detail": text}, "CamGuard (automatic)", guard["name"])
+            inc["escalation"].append({"t": time.time(), "text": f"Telegram to {guard['name']}: {res}"}); save_incidents()
+        threading.Thread(target=go, daemon=True).start()
+
+
+def send_guard(inc, guard, by="CamGuard (automatic)"):
+    r = inc["response"]; resp.dispatch(r, guard, by)
+    tell_guard(inc, guard, f"GO NOW: {inc['title']} at {inc.get('cam_name', '')}. {r['brief']}")
+    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"{guard['name']} sent to {inc.get('cam_name', '')} by {by}"})
+    event(inc.get("cam_name", ""), f"{guard['name']} sent to check: {inc['title']}", "warn", "dispatch"); save_incidents()
+
+
+def stand_down(inc):
+    g = (inc.get("response") or {}).get("guard")
+    if g: inc.setdefault("escalation", []).append({"t": time.time(), "text": f"{g['name']} via phone app: stand down, normal activity"}); save_incidents()
+
+
+def start_response(inc, skip=()):
+    if inc.get("response"): return
+    pb = playbook_for(inc["kind"])
+    k = resp.klass(inc["kind"])
+    sla = {"ack": int(pb.get("ack_s") or resp.SLA[k]["ack"]), "scene": int(pb.get("scene_s") or resp.SLA[k]["scene"])}
+    inc["response"] = r = resp.new(inc, sla=sla, actions=pb.get("actions") or None)
+    r["tried"] = list(skip)
+    if settings().get("auto_dispatch", True):
+        gs = guards()
+        if k == "staff": gs = [g for g in gs if "supervisor" in (g.get("title", "") + g.get("notes", "")).lower()] or gs
+        g = resp.pick_guard(gs, inc.get("cam_name", ""), r["tried"])
+        if g: send_guard(inc, g)
+        else: resp.note(r, "No guard on shift to send. The control room must act."); r["overdue"] = "ack"
+    save_incidents()
+
+
+def _response_watch():
+    """Every 2 s: a guard who does not answer in time is replaced by the next one; nobody left means the supervisor is told."""
+    while True:
+        time.sleep(2)
+        try:
+            for inc in list(verifier.incidents.values()):
+                r = inc.get("response")
+                if not r or not resp.active(inc): continue
+                d = resp.due(r)
+                if d == "ack" and r["guard"]:
+                    gname = r["guard"]["name"]
+                    resp.note(r, f"No answer from {gname} in {r['sla']['ack']} s")
+                    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"No answer from {gname} in {r['sla']['ack']} s"})
+                    nxt = resp.pick_guard(guards(), inc.get("cam_name", ""), r["tried"])
+                    if nxt: send_guard(inc, nxt, "CamGuard (no answer from " + gname + ")")
+                    else:
+                        r["overdue"] = "ack"; r["escalated"] = True; resp.note(r, "Nobody answered: supervisor and control room alerted")
+                        inc["timeline"].append({"t": time.time(), "what": "Nobody answered: supervisor and control room alerted"})
+                        event(inc.get("cam_name", ""), f"No guard answered: {inc['title']}", "alert", "response")
+                    save_incidents()
+                elif d == "scene" and r.get("overdue") != "scene":
+                    r["overdue"] = "scene"; resp.note(r, f"{r['guard']['name']} not on scene after {r['sla']['scene']} s")
+                    event(inc.get("cam_name", ""), f"{r['guard']['name']} is late to {inc.get('cam_name', '')}", "warn", "response"); save_incidents()
+        except Exception as e:
+            print("response watch:", e)
+
+
+threading.Thread(target=_response_watch, daemon=True).start()
+
+
+def resp_inc(iid, u, guard_ok=True):
+    inc = verifier.incidents.get(iid)
+    if not inc or not inc.get("response"): raise HTTPException(404, "No such incident")
+    if has(u, "dispatch") or has(u, "decide"): return inc
+    if guard_ok and assigned_to(u, inc): return inc
+    raise HTTPException(403, "This incident is not assigned to you")
+
+
+def who(u): return u.get("full_name") or u["username"]
+
+
+@app.post("/api/incident/{iid}/dispatch")
+def dispatch_guard(iid: int, guard: str = Form(""), u=Depends(need("dispatch"))):
+    inc = resp_inc(iid, u, False); r = inc["response"]
+    if r["closed"]: return JSONResponse({"error": "This incident is closed"}, 400)
+    g = next((x for x in guards() if x["id"] == guard), None)
+    if not g: return JSONResponse({"error": "Pick a guard"}, 400)
+    send_guard(inc, g, who(u)); return {"ok": True, "result": f"{g['name']} alerted"}
+
+
+@app.post("/api/incident/{iid}/stage")
+def response_stage(iid: int, stage: str = Form(""), u=Depends(need_any("dispatch", "respond"))):
+    inc = resp_inc(iid, u); r = inc["response"]
+    if stage not in ("acknowledged", "on_scene"): return JSONResponse({"error": "Unknown step"}, 400)
+    if not resp.advance(r, stage, who(u)): return {"ok": True, "result": "already done"}
+    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"{who(u)}: {'on the way' if stage == 'acknowledged' else 'on scene'}"})
+    if stage == "acknowledged":
+        hub = HUBS.get(iid)
+        if hub: hub.acked[iid] = who(u)
+    vault.add("response", {"incident": iid, "stage": stage, "by": u["username"]}); save_incidents()
+    event(inc.get("cam_name", ""), f"{who(u)} {'is on the way' if stage == 'acknowledged' else 'is on scene'}: {inc['title']}", "info", "response")
+    return {"ok": True}
+
+
+@app.post("/api/incident/{iid}/verdict")
+def response_verdict(iid: int, real: str = Form(""), reason: str = Form(""), note: str = Form(""), u=Depends(need_any("decide", "respond"))):
+    inc = resp_inc(iid, u); r = inc["response"]
+    if r["verdict"]: return {"ok": True, "result": "already decided"}
+    is_real = real in ("1", "true", "yes"); reason = reason.strip()[:80]; note = note.strip()[:500]
+    if not is_real and not reason: return JSONResponse({"error": "Say why it was normal (pick a reason)"}, 400)
+    by = who(u)
+    resp.set_verdict(r, is_real, reason, note, by)
+    vault.add("decision", {"incident": iid, "by": u["username"], "decision": "real" if is_real else "not real", "reason": reason, "on_scene": r["stage"] in ("on_scene", "verdict", "closed")})
+    inc["by"] = by; inc["decided_t"] = time.time()
+    if not is_real:
+        inc["status"] = "rejected"; inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Normal activity, said {by}: {reason}{'. ' + note if note else ''}"})
+        event(inc.get("cam_name", ""), f"{inc['title']}: normal activity ({reason}), said {by}"); save_incidents()
+        return {"ok": True, "result": "Closed as normal activity"}
+    if inc["status"] == "pending_confirm":
+        inc["status"] = "confirmed"; res = send_telegram(inc, by); inc["result"] = res
+        inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Real incident, confirmed by {by}{' on scene' if r['stage'] == 'verdict' and 'on_scene' in r['t'] else ''}. Backup alerted. Telegram group: {res}"})
+        open_case(inc, u); start_escalation(inc)
+    else:
+        inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Real incident, said {by}"})
+    event(inc.get("cam_name", ""), f"{inc['title']}: REAL incident, confirmed by {by}. Backup alerted.", "alert"); save_incidents()
+    return {"ok": True, "result": "Real incident. Backup and the response plan are alerted."}
+
+
+@app.post("/api/incident/{iid}/close")
+def response_close(iid: int, action: str = Form(""), note: str = Form(""), u=Depends(need_any("decide", "respond"))):
+    inc = resp_inc(iid, u); r = inc["response"]
+    if not r["verdict"]: return JSONResponse({"error": "Say first whether it was real or normal"}, 400)
+    if not action.strip(): return JSONResponse({"error": "Say what was done"}, 400)
+    if not resp.close(r, action.strip()[:80], note.strip()[:500], who(u)): return {"ok": True, "result": "already closed"}
+    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Under control, closed by {who(u)}: {action.strip()[:80]}{'. ' + note.strip()[:200] if note.strip() else ''}"})
+    vault.add("response", {"incident": iid, "stage": "closed", "by": u["username"], "action": action.strip()[:80]})
+    cs = cases()
+    if str(iid) in cs: cs[str(iid)]["notes"].append({"t": time.time(), "by": who(u), "text": f"Closed on site: {action.strip()[:80]}. {note.strip()[:400]}"}); jsave(CASES_PATH, cs)
+    event(inc.get("cam_name", ""), f"{inc['title']}: under control ({action.strip()[:60]}), closed by {who(u)}"); save_incidents()
+    return {"ok": True, "result": "Closed"}
+
+
+@app.post("/api/incident/{iid}/check")
+def response_check(iid: int, idx: int = Form(-1), done: str = Form("1"), u=Depends(need_any("dispatch", "respond"))):
+    inc = resp_inc(iid, u); resp.tick_check(inc["response"], idx, done == "1", who(u)); save_incidents(); return {"ok": True}
+
+
+@app.get("/api/my/tasks")
+def my_tasks(u=Depends(need_any("respond", "view"))):
+    """The guard phone app: incidents sent to me that are still open, and my last few."""
+    mine = [i for i in verifier.incidents.values() if assigned_to(u, i)]
+    mine.sort(key=lambda i: -i["t"]); s = settings(); g = my_guard(u)
+    return {"me": who(u), "guard": g, "site": s["site"], "duty_phone": s.get("duty_phone", ""),
+            "active": [inc_public(i) for i in mine if resp.active(i)], "recent": [inc_public(i) for i in mine if not resp.active(i)][:6],
+            "real_actions": resp.REAL_ACTIONS, "false_reasons": resp.FALSE_REASONS, "t": time.time()}
+
+
+@app.get("/api/responses")
+def responses(days: int = 7, u=Depends(need("view"))):
+    since = time.time() - days * 86400
+    incs = [i for i in verifier.incidents.values() if i.get("response") and i["t"] >= since]
+    incs.sort(key=lambda i: -i["t"])
+    return {"metrics": resp.metrics(incs), "incidents": [inc_public(i) for i in incs[:150]], "days": days,
+            "real_actions": resp.REAL_ACTIONS, "false_reasons": resp.FALSE_REASONS, "stages": resp.STAGE_LABEL}
+
+
+@app.post("/api/sim/drill")
+def drill(cam: str = Form(""), u=Depends(need("dispatch"))):
+    """A response drill: a test alert on a real camera. The guard gets it like a real one; the times are measured."""
+    c = cams.get(cam) or next(iter(cams.values()), None)
+    if not c: return JSONResponse({"error": "Add a camera first"}, 400)
+    inc = verifier.new("drill", f"DRILL: {c.name}: person in a restricted area", "likely", c.id,
+                       f"Response drill started by {who(u)}. Go to {c.name} as if it were real, then answer 'Normal activity: Test or drill'.")
+    inc["drill"] = True
+    c.raise_incident(inc, c.raw)
+    return {"ok": True, "id": inc["id"]}
+
+@app.post("/api/incident/{iid}/{action}")
+def decide(iid: int, action: str, u=Depends(need("decide")), reason: str = Form("")):
+    who = u["username"]
+    inc = verifier.incidents.get(iid)
+    if not inc or action not in ("confirm", "reject"): return JSONResponse({"error": "unknown"}, 404)
+    if inc["status"] != "pending_confirm": return {"ok": True, "result": f"already {inc['status']}"}
+    inc["by"] = u.get("full_name") or who; inc["decided_t"] = time.time()
+    if action == "reject":
+        inc["status"] = "rejected"; inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Marked not real by {inc['by']}"})
+        r = inc.get("response")
+        if r and not r["verdict"]: resp.set_verdict(r, False, reason or "Checked on video", "", inc["by"]); stand_down(inc)
+        vault.add("decision", {"incident": iid, "by": who, "decision": "rejected"}); save_incidents()
+        event(inc.get("cam_name", ""), f"{inc['title']}: marked not real by {inc['by']}"); return {"ok": True, "result": "rejected"}
+    inc["status"] = "confirmed"; res = send_telegram(inc, who); inc["result"] = res
+    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Confirmed by {inc['by']}. Telegram group: {res}"})
+    vault.add("decision", {"incident": iid, "by": who, "decision": "confirmed", "telegram": res})
+    open_case(inc, u)
+    r = inc.get("response")
+    if r and not r["verdict"]: resp.set_verdict(r, True, reason or "Seen on video", "", inc["by"])
+    start_escalation(inc)
+    event(inc.get("cam_name", ""), f"{inc['title']}: confirmed by {inc['by']}, {res}", "alert"); return {"ok": True, "result": res}
+
+
+@app.post("/api/ack/{iid}")
+def ack(iid: int, u=Depends(need("view"))):
+    """The person who was alerted says 'I have it'. Stops the escalation moving to the next person."""
+    inc = verifier.incidents.get(iid); hub = HUBS.get(iid)
+    if not inc: return JSONResponse({"error": "No such incident"}, 404)
+    name = u.get("full_name") or u["username"]
+    if hub: hub.acked[iid] = name
+    inc["acked_by"] = name; inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Acknowledged by {name}"})
+    vault.add("escalation", {"incident": iid, "result": f"acknowledged by {name}"}); save_incidents()
+    return {"ok": True}
+
+
+@app.post("/api/police/{iid}")
+def police(iid: int, u=Depends(need("decide"))):
+    """E5-US4: the police step exists only after a person confirmed. Simulated (no real call)."""
+    inc = verifier.incidents.get(iid)
+    if not inc: return JSONResponse({"error": "No such incident"}, 404)
+    if inc["status"] not in ("confirmed", "escalating"): return JSONResponse({"error": "A person must confirm the alert before the police are contacted"}, 400)
+    hub = HUBS.get(iid) or LiveHub(inc, playbook_for(inc["kind"])); HUBS[iid] = hub
+    sent = hub.police_alert({**inc, "title": inc["title"]}, u["username"])
+    if sent: inc["police"] = {"by": u.get("full_name") or u["username"], "t": time.time()}; inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Police alert sent by {inc['police']['by']} (simulated)"}); save_incidents()
+    return {"ok": True, "result": "Police alert sent (simulated)" if sent else "Already sent"}
+
+
+@app.post("/api/duress")
+def duress(note: str = Form(""), u=Depends(need_any("view", "respond"))):
+    """E5-US3: a silent signal from a staff member. No sound on their phone; the control room is alerted at once."""
+    name = u.get("full_name") or u["username"]
+    inc = verifier.new("duress", f"Silent duress signal from {name}", "confirmed", "staff app", f"{name} pressed the silent duress button{': ' + note.strip()[:120] if note.strip() else ''}.")
+    inc["cam_name"] = "Staff app"; inc["timeline"] = [{"t": time.time(), "what": f"Duress pressed by {name}"}]
+    vault.add("incident", {"id": inc["id"], "kind": "duress", "title": inc["title"], "level": "confirmed", "by": u["username"]}); save_incidents()
+    event("Staff app", inc["title"], "alert", "duress")
+    g = my_guard(u)
+    if g: inc["cam_name"] = f"{name}'s position" + (f" ({g.get('zone')})" if g.get("zone") else "")
+    start_response(inc, skip=[g["id"]] if g else [])
+    return {"ok": True, "id": inc["id"]}
+
+
+# ---------- Staff Watch ----------
+@app.get("/api/staffwatch")
+def staffwatch(u=Depends(need("view"))):
+    now = time.time(); desks = []
+    for c in cams.values():
+        if c.role != "desk": continue
+        if not has(u, "staff") and c.operator.lower() not in (u["username"].lower(), (u.get("full_name") or "").lower()): continue
+        desks.append({"id": c.id, "name": c.name, "operator": c.operator, "state": c.status.get("state"), **c.desk.view(now)})
+    rows = [r for r in shiftlog.rows() if has(u, "staff") or r["operator"].lower() in (u["username"].lower(), (u.get("full_name") or "").lower())]
+    return {"desks": desks, "report": rows, "limits": profile_cfg("staff"), "all": has(u, "staff")}
+
+
+@app.post("/api/staffwatch/{cid}/ack")
+def staff_ack(cid: str, u=Depends(need("view"))):
+    c = cams.get(cid)
+    if not c or c.role != "desk": return JSONResponse({"error": "No such desk"}, 404)
+    was = c.desk.ack()
+    if was: event(c.name, f"{u.get('full_name') or u['username']} answered the nudge", "info", "staff")
+    return {"ok": True}
+
+
+# ---------- cases (E6) ----------
+CASES_PATH = f"{DATA}/cases.json"
+
+
+def cases(): return jload(CASES_PATH, {})
+
+
+def open_case(inc, u):
+    cs = cases(); k = str(inc["id"])
+    if k not in cs:
+        cs[k] = {"id": inc["id"], "status": "open", "opened": time.time(), "opened_by": u.get("full_name") or u["username"], "notes": []}
+        jsave(CASES_PATH, cs); vault.add("case", {"incident": inc["id"], "action": "opened", "by": u["username"]})
+
+
+@app.get("/api/cases")
+def list_cases(u=Depends(need("audit"))):
+    out = []
+    for k, c in cases().items():
+        inc = verifier.incidents.get(int(k), {"title": f"Incident #{k}", "level": "", "kind": "", "t": c["opened"], "cam_name": ""})
+        out.append({**c, "title": inc["title"], "level": inc.get("level"), "kind": inc.get("kind"), "t": inc.get("t"), "cam_name": inc.get("cam_name", "")})
+    return sorted(out, key=lambda x: -x["opened"])
+
+
+@app.get("/api/cases/{iid}")
+def get_case(iid: int, u=Depends(need("audit"))):
+    c = cases().get(str(iid)); inc = verifier.incidents.get(iid)
+    if not c or not inc: return JSONResponse({"error": "No such case"}, 404)
+    full = casemod.build_case(vault, inc)
+    probs = [p for p in verify_files(vault, SNAP) + verify_clips() if p["incident"] == iid]
+    return {"case": c, "incident": inc_public(inc), "records": [{"t": r["t"], "kind": r["kind"], "data": r["data"], "hash": r["hash"]} for r in full["timeline"]],
+            "chain": full["chain"], "problems": probs, "clip": jload(f"{CLIPS}/{iid}/meta.json", None), "unmasked": unmasked(u, iid)}
+
+
+@app.post("/api/cases/{iid}")
+def update_case(iid: int, note: str = Form(""), status: str = Form(""), u=Depends(need("decide"))):
+    cs = cases(); c = cs.get(str(iid))
+    if not c: return JSONResponse({"error": "No such case"}, 404)
+    who = u.get("full_name") or u["username"]
+    if note.strip(): c["notes"].append({"t": time.time(), "by": who, "text": note.strip()[:1000]})
+    if status in ("open", "closed"): c["status"] = status
+    jsave(CASES_PATH, cs); vault.add("case", {"incident": iid, "action": "note" if note.strip() else f"status {status}", "by": u["username"]})
+    return c
+
+
+@app.get("/api/cases/{iid}/report", response_class=HTMLResponse)
+def case_report(iid: int, u=Depends(need("audit"))):
+    """E6-US4: a draft report for police or insurance. Opens as a printable page (Print, then Save as PDF)."""
+    c = cases().get(str(iid)); inc = verifier.incidents.get(iid)
+    if not c or not inc: return HTMLResponse("No such case", 404)
+    e = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    probs = [p for p in verify_files(vault, SNAP) + verify_clips() if p["incident"] == iid]; chain = vault.verify()
+    ok = chain["ok"] and not probs; s = settings(); meta = jload(f"{CLIPS}/{iid}/meta.json", {})
+    ts = lambda t: time.strftime("%d %b %Y, %H:%M:%S", time.localtime(t))
+    tl = "".join(f"<tr><td>{ts(x['t'])}</td><td>{e(x['what'])}</td></tr>" for x in inc.get("timeline", []))
+    esc_ = "".join(f"<li>{ts(x['t'])}: {e(x['text'])}</li>" for x in inc.get("escalation", []))
+    notes = "".join(f"<li><b>{e(n['by'])}</b>, {ts(n['t'])}: {e(n['text'])}</li>" for n in c["notes"])
+    frames = "".join(f'<img src="/clip/{iid}/{n}">' for n in range(0, meta.get("frames", 0), max(1, meta.get("frames", 0) // 4)))[:2000] if meta else ""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>Incident report #{iid}</title><style>
+body{{font:14px/1.55 system-ui,sans-serif;color:#111;max-width:820px;margin:32px auto;padding:0 24px}}h1{{font-size:22px;margin:0}}
+.m{{color:#555}}table{{border-collapse:collapse;width:100%;margin:8px 0 18px}}td,th{{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}}
+.b{{display:inline-block;padding:3px 10px;border-radius:99px;font-weight:700;background:{'#e6f4ea' if ok else '#fde8e8'};color:{'#1e6b34' if ok else '#9b1c1c'}}}
+.g img{{width:24%;margin-right:1%;border-radius:6px}}h2{{font-size:15px;margin:22px 0 6px;text-transform:uppercase;letter-spacing:.05em;color:#444}}
+@media print{{button{{display:none}}}}</style></head><body>
+<button onclick="print()" style="float:right;padding:8px 14px">Print or save as PDF</button>
+<h1>Incident report #{iid}: {e(inc['title'])}</h1><p class="m">{e(s['site'])} · Draft prepared by CamGuard AI on {ts(time.time())} for review before it is sent.</p>
+<table><tr><th>Type</th><td>{e(inc['kind'].replace('_', ' '))}</td><th>Grade</th><td>{e(inc['level'])}</td></tr>
+<tr><th>Camera</th><td>{e(inc.get('cam_name', ''))}</td><th>Detected</th><td>{ts(inc['t'])}</td></tr>
+<tr><th>Decision</th><td>{e(inc['status'].replace('_', ' '))}{' by ' + e(inc.get('by', '')) if inc.get('by') else ''}</td><th>Police</th><td>{'Alerted by ' + e(inc['police']['by']) if inc.get('police') else 'Not contacted'}</td></tr></table>
+<h2>Summary</h2><p>{e(inc['detail'])}</p>
+<h2>Timeline</h2><table>{tl or '<tr><td>No entries</td></tr>'}</table>
+{f'<h2>Who was alerted</h2><ul>{esc_}</ul>' if esc_ else ''}
+{f'<h2>Clip frames (faces blurred)</h2><div class="g">{frames}</div>' if frames else ''}
+{f'<h2>Investigator notes</h2><ul>{notes}</ul>' if notes else ''}
+<h2>Integrity</h2><p><span class="b">{'Passed' if ok else 'Failed'}</span> The evidence log ({chain.get('records', '?')} records) is hash-chained{', and the clip hash ' + meta.get('sha256', '')[:16] + '... matches' if meta and ok else ''}. {'' if ok else 'Problems: ' + e(probs or chain)}</p>
+</body></html>"""
+
+
+# ---------- playbooks (E5) ----------
+PB_PATH = f"{DATA}/playbooks.json"
+
+
+def default_playbooks():
+    gs = sorted([g for g in guards() if g.get("step") in ("1", "2", "3")], key=lambda g: g["step"])
+    steps = [{"who": g["name"], "channels": ["telegram", "sms", "call"], "ack_seconds": 30} for g in gs] or \
+            [{"who": "Duty guard", "channels": ["telegram", "sms", "call"], "ack_seconds": 30}, {"who": "Shift supervisor", "channels": ["telegram", "call"], "ack_seconds": 30}, {"who": "Security manager", "channels": ["call", "sms"], "ack_seconds": 60}]
+    A, S_ = resp.ACTIONS, resp.SLA
+    return [{"id": "threat", "name": "Threat on site", "applies": ["robbery", "duress"], "steps": steps, "police": {"after_confirm": True, "automatic": False},
+             "ack_s": S_["threat"]["ack"], "scene_s": S_["threat"]["scene"], "actions": A["threat"]},
+            {"id": "suspicious", "name": "Suspicious activity", "applies": ["suspicious", "drill"], "steps": steps[:2], "police": {"after_confirm": True, "automatic": False},
+             "ack_s": S_["suspicious"]["ack"], "scene_s": S_["suspicious"]["scene"], "actions": A["suspicious"]},
+            {"id": "camera", "name": "Camera problem", "applies": ["camera_tamper", "video_fake", "camera_offline"], "steps": steps[:2], "police": {"after_confirm": False, "automatic": False},
+             "ack_s": S_["camera"]["ack"], "scene_s": S_["camera"]["scene"], "actions": A["camera"]},
+            {"id": "staff", "name": "Control-room staff", "applies": ["staff"], "steps": [{"who": "Shift supervisor", "channels": ["telegram", "call"], "ack_seconds": 60}], "police": {"after_confirm": False, "automatic": False},
+             "ack_s": S_["staff"]["ack"], "scene_s": S_["staff"]["scene"], "actions": A["staff"]}]
+
+
+def playbooks():
+    p = jload(PB_PATH, None)
+    return p if p else default_playbooks()
+
+
+@app.get("/api/playbooks")
+def get_playbooks(u=Depends(need("view"))): return playbooks()
+
+
+@app.post("/api/playbooks")
+async def save_playbook(request: Request, u=Depends(need("playbooks"))):
+    pb = await request.json()
+    pb["steps"] = [{"who": str(s.get("who", "")).strip()[:60], "channels": [c for c in s.get("channels", []) if c in escmod.CHANNELS],
+                    "ack_seconds": max(5, min(600, int(s.get("ack_seconds") or 30)))} for s in pb.get("steps", []) if str(s.get("who", "")).strip()]
+    pb["police"] = {"after_confirm": bool(pb.get("police", {}).get("after_confirm")), "automatic": bool(pb.get("police", {}).get("automatic"))}
+    pb["actions"] = [str(a).strip()[:120] for a in pb.get("actions", []) if str(a).strip()][:12]
+    for k, lo, hi in (("ack_s", 10, 1800), ("scene_s", 30, 3600)):
+        try: pb[k] = max(lo, min(hi, int(pb.get(k) or 0))) if pb.get(k) else None
+        except (TypeError, ValueError): pb[k] = None
+    errs = pbmod.safety_check(pb)
+    if errs: return JSONResponse({"error": "This plan is not safe yet: " + "; ".join(errs), "problems": errs}, 400)
+    all_pb = playbooks(); pb["id"] = pb.get("id") or uuid.uuid4().hex[:6]; pb["name"] = str(pb.get("name") or "Plan")[:60]
+    pb["applies"] = [k for k in pb.get("applies", []) if k in ("robbery", "duress", "suspicious", "drill", "camera_tamper", "video_fake", "camera_offline", "staff", "all")]
+    all_pb = [p for p in all_pb if p["id"] != pb["id"]] + [pb]
+    jsave(PB_PATH, all_pb); vault.add("config", {"playbook": pb["name"], "by": u["username"], "steps": len(pb["steps"])})
+    return pb
+
+
+@app.post("/api/playbooks/dryrun")
+async def dryrun(request: Request, u=Depends(need("view"))):
+    pb = await request.json()
+    return {"problems": pbmod.safety_check(pb), "steps": pbmod.dry_run(pb, {"id": 0, "title": "Example alert", "level": "confirmed"})}
+
+
+# ---------- simulator (E7) ----------
+SIM_PATH = f"{DATA}/benchmark.json"
+SIM = {"running": False, "progress": 0}
+
+
+@app.get("/api/sim")
+def sim_get(u=Depends(need("view"))): return {**SIM, "last": jload(SIM_PATH, None), "clips": [c.name for c in cams.values() if c.is_file]}
+
+
+@app.post("/api/sim/run")
+def sim_run(trials: int = Form(5), u=Depends(need("settings"))):
+    if SIM["running"]: return {"ok": True}
+    paths = [c.source for c in cams.values() if c.is_file] or [p for p in (f"{BASE}/samples/cam1.mp4", f"{BASE}/samples/cam2.mp4") if os.path.exists(p)]
+    if not paths: return JSONResponse({"error": "Add a recorded clip as a camera first: the benchmark builds its tests from normal video."}, 400)
+    SIM.update(running=True, progress=0)
+    def job():
+        try:
+            r = simulator.benchmark(paths[:2], trials=max(2, min(20, trials)), progress=lambda p: SIM.update(progress=p))
+            if "error" not in r: jsave(SIM_PATH, r); vault.add("benchmark", {"recall": r["summary"]["camguard_recall"], "baseline": r["summary"]["baseline_recall"], "false": r["summary"]["camguard_false"], "by": u["username"]})
+            else: SIM["error"] = r["error"]
+        finally: SIM.update(running=False, progress=1)
+    threading.Thread(target=job, daemon=True).start(); return {"ok": True}
+
+
+@app.post("/api/sim/fault/{cid}")
+def sim_fault(cid: str, kind: str = Form("offline"), u=Depends(need("settings"))):
+    """Fault injection on a live camera: cut its video for 8 s and check that the offline alert fires."""
+    c = cams.get(cid)
+    if not c: return JSONResponse({"error": "No such camera"}, 404)
+    src = c.source; c.source = "/nonexistent/cut.mp4"; c.is_file = False; c.last_ok = time.time() - 4
+    def restore(): time.sleep(8); c.source = src; c.is_file = isinstance(src, str) and os.path.isfile(src)
+    threading.Thread(target=restore, daemon=True).start()
+    event(c.name, "Fault injected: video cut for 8 seconds (simulator)", "warn")
+    return {"ok": True}
+
+
+# ---------- settings ----------
+@app.post("/api/telegram")
+def set_tg(token: str = Form(""), chat: str = Form(""), u=Depends(need("settings"))):
+    s = settings(); s.update(token=token.strip(), chat=chat.strip()); jsave(SET_PATH, s); return {"ok": True}
+
+
+@app.post("/api/telegram/test")
+def test_tg(u=Depends(need("settings"))):
+    return {"result": send_telegram({"title": "TEST message", "level": "-", "detail": "setup check", "t": time.time()}, "setup")}
+
+
+@app.get("/api/site")
+def get_site(u=Depends(need("view"))):
+    s = settings()
+    return {"site": s["site"], "profile": s["profile"], "duty_phone": s["duty_phone"], "profiles": PROFILES,
+            "staff": profile_cfg("staff"), "scene": profile_cfg("scene"), "auto_dispatch": s.get("auto_dispatch", True)}
+
+
+@app.post("/api/site")
+async def set_site(request: Request, u=Depends(need("settings"))):
+    j = await request.json(); s = settings()
+    if j.get("profile") in PROFILES: s["profile"] = j["profile"]
+    for k in ("site", "duty_phone"):
+        if k in j: s[k] = str(j[k]).strip()[:80]
+    if "auto_dispatch" in j: s["auto_dispatch"] = bool(j["auto_dispatch"])
+    for k in ("staff", "scene"):
+        if isinstance(j.get(k), dict): s[k] = {a: float(b) for a, b in j[k].items() if str(b).strip() and float(b) > 0}
+    jsave(SET_PATH, s)
+    for c in cams.values(): c.desk.cfg.update(profile_cfg("staff")); c.scene.cfg.update(profile_cfg("scene"))
+    vault.add("config", {"site": s["site"], "profile": s["profile"], "by": u["username"]}); return get_site(u)
+
+
+# ---------- camera health board ----------
+@app.get("/api/health")
+def health(u=Depends(need("view"))):
+    now = time.localtime(); out = []
+    for c in cams.values():
+        h = HEALTH.get(c.name, {})
+        days = []
+        for d in range(6, -1, -1):
+            day = time.strftime("%Y%m%d", time.localtime(time.time() - d * 86400))
+            b = [v for k, v in h.items() if k.startswith(day)]
+            up, tot = sum(x[0] for x in b), sum(x[1] for x in b)
+            days.append({"day": day, "uptime": round(100 * up / tot, 1) if tot else None})
+        hrs = [v for k, v in h.items() if k >= time.strftime("%Y%m%d%H", time.localtime(time.time() - 86400))]
+        up, tot = sum(x[0] for x in hrs), sum(x[1] for x in hrs)
+        incs = [i for i in verifier.incidents.values() if i.get("cam") == c.id and i["kind"] in ("camera_tamper", "video_fake", "camera_offline")]
+        out.append({**cam_json(c), "uptime_24h": round(100 * up / tot, 1) if tot else None, "days": days,
+                    "issues_7d": len([i for i in incs if time.time() - i["t"] < 7 * 86400]), "last_issue": max([i["t"] for i in incs], default=None)})
+    return out
+
+
+# ---------- accounts, roles, audit ----------
+def public(u): return {**u, "role_label": ROLES[u["role"]]["label"], "perms": sorted(ROLES[u["role"]]["perms"])}
+
+
+def start_session(resp: Response, u):
+    resp.set_cookie("cg_session", auth.token(u["id"]), httponly=True, samesite="strict", max_age=8 * 3600)
+
+
+@app.get("/api/me")
+def me(request: Request):
+    u = auth.user_from_token(request.cookies.get("cg_session", ""))
+    return {"setup": auth.count() == 0, "user": public(u) if u else None,
+            "roles": {k: v["label"] for k, v in ROLES.items()}}
+
+
+@app.post("/api/setup")
+def setup(response: Response, username: str = Form(""), full_name: str = Form(""), password: str = Form("")):
+    if auth.count() > 0: raise HTTPException(403, "Already set up")
+    u, err = auth.create(username, full_name, "admin", password)
+    if err: return JSONResponse({"error": err}, 400)
+    vault.add("account", {"action": "first administrator created", "user": u["username"]})
+    r = JSONResponse({"ok": True}); start_session(r, u); return r
+
+
+@app.post("/api/login")
+def login(username: str = Form(""), password: str = Form("")):
+    u, err = auth.login(username, password)
+    if err:
+        vault.add("account", {"action": "failed login", "user": username.strip().lower()[:32]})
+        return JSONResponse({"error": err}, 401)
+    vault.add("account", {"action": "login", "user": u["username"], "role": u["role"]})
+    r = JSONResponse({"ok": True}); start_session(r, u); return r
+
+
+@app.post("/api/logout")
+def logout(request: Request):
+    u = auth.user_from_token(request.cookies.get("cg_session", ""))
+    if u: vault.add("account", {"action": "logout", "user": u["username"]})
+    r = JSONResponse({"ok": True}); r.delete_cookie("cg_session"); return r
+
+
+@app.post("/api/password")
+def change_pw(old: str = Form(""), new: str = Form(""), u=Depends(need(None))):
+    err = auth.change_password(u["id"], old, new)
+    if err: return JSONResponse({"error": err}, 400)
+    vault.add("account", {"action": "password changed", "user": u["username"]}); return {"ok": True}
+
+
+@app.post("/api/password/check")
+def pw_check(password: str = Form(""), username: str = Form("")):
+    return {"missing": password_problems(password, username)}
+
+
+@app.get("/api/users")
+def users(u=Depends(need("users"))): return [public(x) for x in auth.list()]
+
+
+@app.get("/api/people")
+def people(u=Depends(need("view"))):
+    """Names only, for choosing the operator of a desk camera."""
+    return [{"username": x["username"], "full_name": x["full_name"], "role": x["role"]} for x in auth.list() if x["active"]]
+
+
+@app.post("/api/users")
+def add_user(username: str = Form(""), full_name: str = Form(""), role: str = Form("operator"), password: str = Form(""), u=Depends(need("users"))):
+    n, err = auth.create(username, full_name, role, password)
+    if err: return JSONResponse({"error": err}, 400)
+    vault.add("account", {"action": "user created", "user": n["username"], "role": role, "by": u["username"]}); return {"ok": True}
+
+
+@app.post("/api/users/{uid}")
+def edit_user(uid: int, role: str = Form(""), active: str = Form(""), new_password: str = Form(""), u=Depends(need("users"))):
+    t = auth.get(uid)
+    if not t: return JSONResponse({"error": "No such user"}, 404)
+    losing_admin = t["role"] == "admin" and ((role and role != "admin") or active == "0")
+    if losing_admin and auth.active_admins() <= 1: return JSONResponse({"error": "At least one active administrator must remain"}, 400)
+    if new_password:
+        err = auth.set_password(uid, new_password)
+        if err: return JSONResponse({"error": err}, 400)
+    err = auth.update(uid, role or None, None if active == "" else active == "1")
+    if err: return JSONResponse({"error": err}, 400)
+    vault.add("account", {"action": "user changed", "user": t["username"], "role": role or t["role"], "active": active, "password_reset": bool(new_password), "by": u["username"]}); return {"ok": True}
+
+
+@app.delete("/api/users/{uid}")
+def del_user(uid: int, u=Depends(need("users"))):
+    t = auth.get(uid)
+    if not t: return JSONResponse({"error": "No such user"}, 404)
+    if t["id"] == u["id"]: return JSONResponse({"error": "You cannot delete your own account"}, 400)
+    if t["role"] == "admin" and auth.active_admins() <= 1: return JSONResponse({"error": "At least one active administrator must remain"}, 400)
+    auth.delete(uid); vault.add("account", {"action": "user deleted", "user": t["username"], "by": u["username"]}); return {"ok": True}
+
+
+@app.get("/api/audit")
+def audit(u=Depends(need("audit"))):
+    recs = vault.records()
+    return {"verify": vault.verify(), "file_problems": verify_files(vault, SNAP) + verify_clips(), "total": len(recs), "records": recs[-400:][::-1]}
+
+
+@app.get("/")
+def index(): return FileResponse(f"{BASE}/static/index.html")
+
+
+@app.get("/staff")
+def staff_page(): return FileResponse(f"{BASE}/static/staff.html")
+
+
+@app.get("/owner")
+def owner_page(): return FileResponse(f"{BASE}/static/owner.html")
+
+
+load_incidents()
+load_cams()
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))

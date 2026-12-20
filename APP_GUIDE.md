@@ -1,0 +1,106 @@
+# CamGuard AI app guide
+
+## Start
+```
+python3 -m pip install -r requirements.txt
+python3 app.py          # then open http://localhost:8000
+```
+First run: the page shows "Create the administrator". There is no default password. All accounts live in `data/users.db` (passwords stored as PBKDF2-SHA256 hashes (600k rounds), never in plain text). The session key is `data/secret.key`. Delete both files to reset all accounts.
+
+## Roles
+
+| Role | Watch cameras | Cameras, zones, check files | Confirm or reject alerts, cases | Playbooks | Staff Watch (all desks) | Evidence log | Site and Telegram settings | Manage users |
+|---|---|---|---|---|---|---|---|---|
+| Administrator | yes | yes | yes | yes | yes | yes | yes | yes |
+| Security supervisor | yes | yes | yes | yes | yes | yes | no | no |
+| Control-room operator | yes | yes | no (can send guards) | no | own desk only | no | no | no |
+| Security guard (phone app) | only alerts sent to them | no | real or normal for their own alert | no | no | no | no | no |
+| Auditor (read only) | yes | no | no | no | yes (read) | yes | no | no |
+
+The server checks the role on every request, not only in the menu, so hiding a button is not the only protection.
+
+## Password and sign-in rules
+- At least 12 characters, with a lowercase letter, an uppercase letter, a number and a symbol.
+- No common words (password, qwerty, admin, camguard ...), not containing the username, no character repeated 4 times in a row.
+- The page shows a live strength bar and checklist while typing; the server enforces the same rules.
+- 5 wrong passwords lock the account for 5 minutes. Sessions last 8 hours, use an HttpOnly SameSite cookie, and are signed (HMAC).
+- The last active administrator cannot be removed or demoted.
+- Every sign-in, failed sign-in, logout, password change and user change is written to the hash-chained evidence vault (`data/vault.jsonl`). The vault now survives restarts.
+
+## Who it is for (panel scope, December 2026)
+CamGuard AI is sold to control rooms, Safe City monitoring centres and hostels. RFID and the shop setting were removed. Pick the site type in Setup, Site: it sets sensible limits for Staff Watch and the suspicious-activity rules (you can still change each number).
+
+| Site type | Staff Watch limits (asleep / away / phone / not facing / time to answer) | Loitering / unattended bag |
+|---|---|---|
+| Control room | 20 s / 60 s / 20 s / 30 s / 20 s | 90 s / 90 s |
+| Safe City | 15 s / 45 s / 15 s / 30 s / 15 s | 120 s / 60 s |
+| Hostel | 20 s / 60 s / 20 s / 30 s / 20 s | 60 s / 120 s |
+
+## How CamGuard responds (the core loop)
+CamGuard is a response system, not only detection. Every alert runs this loop, and every step is timed and written to the evidence log:
+
+1. **Detected.** A camera rule fires (weapon, climbing, loitering, tamper, sleeping operator, duress...). The control room gets a red alarm bar with a repeating sound on every page.
+2. **Guard alerted, automatically, within a second.** The nearest guard on shift who covers that camera gets it on the guard phone app (photo with faces blurred, place, what to do), plus Telegram if set up (SMS simulated). The control room does not have to click anything first.
+3. **No answer? Next guard.** If the guard does not press "On my way" within the limit (threat 30 s, suspicious 60 s, camera 120 s; set per playbook), the next guard is sent. If nobody answers, the supervisor and control room are told.
+4. **On the way, on scene.** The guard presses "On my way" then "I'm there". Late arrival is flagged. The control room can also mark these if the guard reported by radio.
+5. **Verdict: real or normal.** The guard on scene (or a supervisor from the video) says what it was. *Normal* needs a reason (resident, visitor, animal or shadow, drill, camera glitch, other) and the guard stands down. *Real* starts the backup plan at once (supervisor and the playbook list), opens a case, and offers "Alert the police".
+6. **Under control: closed.** The guard or supervisor closes it with what was done (person sent away, handed over, police called, area secured...). The case gets the note and the full timeline.
+
+The **Response** page shows how fast guards were sent, answered and arrived, the share within the limit, real vs normal, the reasons for false alarms, and each guard's record. The **Simulator** has a "Response drill" that raises a test alert on a real camera so you can time the whole loop with a real guard.
+
+Guard accounts: create an account with the role **Security guard (phone app)**, then put that username in the guard's profile (Setup, Guards). Guards sign in at `/staff` and see only the alerts sent to them.
+
+## Screens
+Full-width layout: a slim left rail on desktop, a bottom bar on phones, light and dark themes. Colours always mean the same thing: red is confirmed, amber is likely, blue is possible.
+
+| Screen | What it shows |
+|---|---|
+| Command Center (`#live`) | Red alarm bar for new threats and late responses, counters (active incidents, time to reach the scene, cameras online, control-room staff), an Active response board showing each incident's guard and stage with a live timer, a video wall with 1x1 / 2x2 / 3x3 / 4x4 layouts and filters (All, Needs a look, Desks), and an "Is it real?" queue with Real / Normal. Keys: J and K move, C real, R normal. |
+| Incident (`#incident/N`) | The response tracker (Detected, Guard alerted, On the way, On scene, Verdict, Closed with times), the guard on it with Call and Send another, the What to do checklist, Real / Normal and Close, a 10-second clip (5 s before, 5 s after) with faces blurred, how sure the system is, what it saw, the camera and its guard, the timeline, the decision, the response-plan steps, acknowledge, and "Send to police" (after confirm). |
+| Staff Watch (`#staff`) | Every monitoring-desk camera with the operator, their state (attentive, eyes closed or head down, away from desk, on phone, not facing screens), attention today, and a shift report per day. The operator is nudged on their own screen first ("Are you there?"); only if nobody answers is the supervisor alerted. |
+| Camera Health (`#health`) | Uptime in the last 24 hours, 7-day bars, and lens / frozen / loop / clock checks for every camera. |
+| Cases (`#cases`, `#case/N`) | Confirmed incidents become cases with notes, status, clip, integrity check (log chain, snapshot hash, clip hashes) and a printable report. Unmasking faces needs a written reason, lasts 15 minutes and is logged. |
+| Playbooks (`#playbooks`) | Who is told, in what order and how (Telegram, SMS, call) for threats, camera problems and staff problems. A safety check refuses plans that would wake nobody, and Dry run shows what would happen. |
+| Setup (`#setup/...`) | Site (type, name, duty phone, limits), cameras, guards, accounts, Telegram alerts, roles. Each camera has a role: scene or desk (Staff Watch). |
+| Zones (`#zones/ID`) | Draw on the camera picture: restricted, after hours (with a time window), loitering, entry (tailgating), key areas, and a wall-top line for climbing. |
+| Simulator (`#sim`) | Benchmark: injects known faults (blackout, cover, blur, move, glare, frozen, loop, noise) into test clips and compares CamGuard with a simple baseline (recall, false alarms, time to detect, cameras per core). Also "Cut video" on a live camera to test offline alerts. |
+| Evidence (`#log`) | The hash-chained log with an integrity banner, including clip problems. |
+| Guard app (`/staff`) | Phone app for guards: the alert sent to them with a sound and vibration, On my way, I'm there, Real or Normal with a reason, the checklist, Under control, a call-the-control-room button, and a hold-for-2-seconds silent duress button. |
+| Response (`#response`) | Response times, real vs normal, false-alarm reasons and each guard's record for today, 7 or 30 days. |
+| Owner page (`/owner`) | Phone page for the owner or warden: site status, recent alerts, and a call-the-duty-phone button. |
+
+## What the system detects
+- Camera tampering and fake video (from before): blackout, covered or sprayed lens, blur, moved camera, glare, frozen picture, looped video, clock drift over 10 s, and camera offline.
+- Threats (from before): weapon (YOLOv8 `weights/weapon.pt`) plus hands raised (pose). Two signals together raise the level.
+- Suspicious activity (new): person in a restricted zone, person in an after-hours zone, loitering, tailgating at an entry, climbing over a wall-top line, fight (fast close movement between two people), unattended bag.
+- Staff Watch (new): from a desk camera, the operator is away from the desk, on the phone (YOLO "cell phone"), asleep or head down, eyes closed (only trusted after open eyes were seen in the last 5 minutes), or not facing the screens. A state must hold for 2 seconds before it counts.
+
+Every alert goes through the same verification (possible, likely, confirmed) and the same response loop. Guards are sent automatically, but nothing goes to the police or outside the site without a person saying it is real. Repeated camera, offline and staff alerts are merged into the waiting one ("Seen again") instead of piling up.
+
+## Files
+- `app.py`: the FastAPI server, camera threads, incidents, cases, playbooks and all routes.
+- `camguard/`: `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `simulator.py` (benchmark).
+- `static/`: `index.html`, `app.css`, `app.js` (core, Command Center, incident), `pages.js` (all other screens), `staff.html`, `owner.html`. No build step.
+- `samples/cam1.mp4`, `samples/cam2.mp4`: test clips used by the simulator.
+- Data (created on first run, not shared): `data/users.db`, `data/secret.key`, `data/settings.json`, `data/cameras.json`, `data/guards.json`, `data/incidents.json`, `data/cases.json`, `data/playbooks.json`, `data/staffwatch.json`, `data/health.json`, `data/vault.jsonl`, `data/snaps/`, `data/clips/`.
+
+## How to demo
+1. Start the app, create the administrator, set Setup, Site to Hostel or Control room.
+2. Add guards in Setup, Guards, and a guard account for one of them (role Security guard). Open `/staff` on a phone and sign in as that guard.
+3. Add a scene camera (webcam or a clip) and a desk camera (your laptop webcam, role "Desk", with an operator name).
+4. Draw a zone on the scene camera. Walk into it: the alarm bar sounds in the control room and the guard's phone rings at the same moment. On the phone press On my way, I'm there, then Real or Normal. Watch the tracker move on the incident page.
+5. At the desk camera, look at your phone or close your eyes: the operator sees "Are you there?", and if nobody presses "I'm here", the supervisor gets a staff alert.
+6. Say Real on an alert: backup is alerted, a case opens. Close it with what was done, then open the case and print the report.
+7. Open Response for the times, and run the Simulator benchmark and a Response drill.
+
+## Limits to say honestly
+- SMS, phone calls and the police step are simulated. Telegram is real when a bot token and chat id are set.
+- Staff Watch and the activity rules were tested on synthetic clips. They need real footage from a monitoring room and a hostel gate to tune the limits.
+- Eye closure uses Haar cascades, which fail with glasses, poor light or a side view; the system then falls back to head-down and away checks.
+
+## Security notes (for the report)
+- Run it on a trusted network or behind HTTPS (a reverse proxy). Over plain http the cookie is not encrypted.
+- The Telegram token is stored in `data/settings.json` in plain text.
+- Accounts are local to this machine. There is no email reset: an administrator resets passwords.
+- Weapon detections need a human to confirm; the model is weaker on our toy gun than on public gun images.
+- Faces in snapshots and clips are blurred by default. Desk cameras are used only for attention checks.
