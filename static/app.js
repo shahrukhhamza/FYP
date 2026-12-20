@@ -102,7 +102,7 @@ function eventText(e) {
 
 /* ---------- live video and snapshots: one <img> per slot, kept between renders so streams never restart ---------- */
 const media = new Map();
-const SRC = { still: (id) => '/still/' + id + '?t=' + Date.now(), snap: (id) => '/snap/' + id, clip: (id, n) => `/clip/${id}/${n}`, frame: (id) => '/frame/' + id, report: (id) => `/api/cases/${id}/report`, page: (p) => '/' + p, ...(window.PV_SRC || {}) };
+const SRC = { map: (v) => '/sitemap?v=' + v, still: (id) => '/still/' + id + '?t=' + Date.now(), snap: (id) => '/snap/' + id, clip: (id, n) => `/clip/${id}/${n}`, frame: (id) => '/frame/' + id, report: (id) => `/api/cases/${id}/report`, page: (p) => '/' + p, ...(window.PV_SRC || {}) };
 const FPS_LIVE = 4;
 function liveImg(cam) {
   /* Short requests for the newest picture, about 4 per second. An MJPEG stream would hold a connection open per
@@ -268,7 +268,7 @@ async function imHere(id) { await post(`/api/staffwatch/${id}/ack`); nudgeShown 
 /* ---------- navigation ---------- */
 /* Three separate views: the admin console, live monitoring (operators, supervisors; admins can switch to it), and the guard phone app (/staff). */
 const MON_NAV = [
-  ['live', 'Home', 'live', 'view'], ['response', 'Alerts', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'], ['cases', 'Cases', 'folder', 'audit'],
+  ['live', 'Console', 'live', 'view'], ['wall', 'Cameras', 'cam', 'view'], ['response', 'Alerts', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'], ['cases', 'Cases', 'folder', 'audit'],
 ];
 const ADMIN_NAV = [
   ['setup/golive', 'Overview', 'shield'], ['setup/cameras', 'Cameras', 'cam'], ['setup/people', 'People', 'people'],
@@ -282,7 +282,7 @@ function setView(v) { try { localStorage.cg_view = v; } catch (e) { /* private *
 const allowed = (p) => (Array.isArray(p) ? p.some(can) : can(p));
 const parts = () => (location.hash.slice(1) || (viewMode() === 'admin' ? 'setup/golive' : 'live')).split('/');
 const ADMIN_ACTIVE = { zones: 'setup/cameras', camera: 'setup/cameras', person: 'setup/people', health: 'setup/advanced', playbooks: 'setup/advanced', sim: 'setup/advanced', check: 'setup/advanced', staff: 'setup/advanced', cases: 'setup/advanced', case: 'setup/advanced', log: 'setup/advanced', incident: 'response', account: '' };
-const ACTIVE = { health: 'setup', playbooks: 'setup', sim: 'setup', incident: 'live', camera: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
+const ACTIVE = { camera: 'wall', health: 'setup', playbooks: 'setup', sim: 'setup', incident: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
 function nav() {
   if (!ME) return;
   const cur = parts()[0], n = activeIncidents().length, adm = viewMode() === 'admin';
@@ -293,6 +293,7 @@ function nav() {
     const b = (k === 'live' || k === 'response') && n && k === (adm ? 'response' : 'live') ? n : k === 'staff' && staffBad ? staffBad : 0;
     return `<a href="#${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''}>${ic(icon)}${label}${b ? `<span class="badge">${b}</span>` : ''}</a>`;
   }).join('');
+  document.documentElement.classList.toggle('ops', !adm);
   if (isAdmin()) h += adm ? `<a href="#live" onclick="setView('monitor');return false" class="swv">${ic('live')}Live view${n ? `<span class="badge">${n}</span>` : ''}</a>` : `<a href="#setup/golive" onclick="setView('admin');return false" class="swv">${ic('gear')}Admin</a>`;
   if ($('nav').innerHTML !== h) $('nav').innerHTML = h;
   document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
@@ -427,8 +428,8 @@ function alarmBar() {
 function seenId(id) { const i = S.incidents.find((x) => x.id === id); if (i) seen(i); }
 
 /* ---------- Command Center (UI1) ---------- */
-LIVE.add('live');
-PAGES.live = function () {
+LIVE.add('live'); LIVE.add('wall');
+PAGES.wall = function () {
   const act = activeIncidents(), late = act.filter((i) => i.response.overdue), cams = S.cams, online = cams.filter((c) => c.state !== 'offline').length;
   const issues = cams.filter((c) => c.state !== 'ok' && c.state !== 'connecting');
   const desks = STAFF ? STAFF.desks : [], deskBad = desks.filter((d) => d.state !== 'attentive' && d.state !== 'starting');
@@ -437,15 +438,8 @@ PAGES.live = function () {
   const real = today.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'bad').length, normal = today.filter((i) => verdictOf(i) && verdictOf(i)[1] === 'ok').length;
   const shown = wallFilter === 'issues' ? issues : wallFilter === 'desks' ? cams.filter((c) => c.role === 'desk') : cams;
   const onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
-  let h = `<div class="top"><div><h1>${esc(S.site || 'Command Center')}</h1><div class="sub">${esc(S.profile_label || '')} · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
+  let h = `<div class="top"><div><h1>Cameras</h1><div class="sub">Every camera, live. A coloured ring means it needs a look.</div></div>
     <div class="acts">${can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : ''}</div></div>`;
-  h += `<div class="stats" style="margin-bottom:var(--gap)">
-    <div class="stat"><div class="l">Active incidents</div><div class="n" style="color:${act.length ? 'var(--bad)' : 'var(--ok)'}">${act.length}</div><div class="s">${late.length ? `<b style="color:var(--bad)">${late.length} late</b> · ` : ''}${act.length ? plural(act.filter((i) => i.response.guard).length, 'guard') + ' responding' : 'All calm'}</div></div>
-    <a class="stat" href="#response"><div class="l">Time to reach the scene</div><div class="n">${sc.length ? mmss(sc.reduce((a, b) => a + b, 0) / sc.length) : '—'}</div><div class="s">Average today · ${real} real · ${normal} normal</div></a>
-    <div class="stat"><div class="l">Cameras online</div><div class="n">${online}<span class="muted" style="font-size:.6em"> / ${cams.length}</span></div><div class="s">${issues.length ? plural(issues.length, 'needs', 'need') + ' a look' : 'All normal'}</div></div>
-    ${staffRelevant() ? `<a class="stat" href="#staff"><div class="l">Control-room staff</div><div class="n" style="color:${deskBad.length ? 'var(--warn)' : 'inherit'}">${desks.length ? desks.length - deskBad.length + ' / ' + desks.length : '—'}</div><div class="s">${desks.length ? (deskBad.length ? plural(deskBad.length, 'desk') + ' not attentive' : 'Everyone attentive') : 'No desk camera yet'}</div></a>` : ''}</div>`;
-  h += act.length ? `<div class="sec-h"><span class="dot" style="color:var(--bad)"></span><h2>Active response</h2><span class="small muted">Guards are sent automatically. Follow each one here.</span></div><div class="rboard">${act.map(rcard).join('')}</div>`
-    : `<div class="calm">${ic('shield')}<span>No active incidents.</span><span class="grow"></span>${onShift.length ? `<span class="small" style="color:var(--ink2);font-weight:600">On shift:</span>${onShift.slice(0, 6).map((g) => `<span class="chip">${esc(g.name)}</span>`).join('')}` : '<span class="small" style="color:var(--ink2)">No guard is on shift. Add guards in Setup so alerts can be sent to them.</span>'}</div>`;
   let wall;
   if (!cams.length) wall = `<div class="card">${emptyState('cam', 'No cameras yet', 'Connect a CCTV stream (rtsp://...), a webcam (0) or upload a recorded clip. Each camera learns its normal view in about five seconds. Add a desk camera to turn on Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
   else {
@@ -456,9 +450,76 @@ PAGES.live = function () {
   const pend = pending();
   const queue = `<div class="card"><div class="card-h"><h2>Is it real?</h2><span class="s">${pend.length ? '<span class="kbd">J</span> <span class="kbd">K</span> to move' : ''}</span></div>
     ${pend.length ? `<div class="q">${pend.slice(0, 12).map((i) => queueItem(i)).join('')}</div>` : `<div class="pad row-flex" style="color:var(--ok)">${ic('shield')}<span style="color:var(--ink2)">Nothing waiting. New alerts appear here and in the red bar, with a sound.</span></div>`}</div>`;
-  const side = `<div class="side">${queue}<a class="btn" href="#response" style="justify-content:center">See all alerts and past incidents</a></div>`;
-  return h + `<div class="split"><div style="min-width:0">${wall}</div>${side}</div>`;
+  return h + wall;
 };
+
+/* ---------- Operator console: queue, focused alert, site map (exception-based, after Avigilon FoA, Genetec, Verkada) ---------- */
+let FOCUS = null;
+const SEV = { confirmed: 0, likely: 1, possible: 2 };
+function consoleList() {
+  return S.incidents.filter((i) => isActive(i) || (i.status === 'pending_confirm' && !(i.response && i.response.closed)))
+    .sort((a, b) => (!!(b.response && b.response.overdue) - !!(a.response && a.response.overdue)) || ((SEV[a.level] ?? 3) - (SEV[b.level] ?? 3)) || b.t - a.t);
+}
+const shortTitle = (i) => { const t = String(i.title || ''), n = String(i.cam_name || ''); return cap(n && t.startsWith(n + ': ') ? t.slice(n.length + 2) : t.replace(/^DRILL: [^:]+: /, 'Drill: ')); };
+function focusInc(id) { FOCUS = id; const i = S.incidents.find((x) => x.id === id); if (i) seen(i); rerender(); }
+function ticket(i, sel) {
+  const r = i.response, late = lateText(r), c = lvl(i.level)[1];
+  return `<button class="tk${sel ? ' sel' : ''}${late ? ' late' : ''}" onclick="focusInc(${i.id})" style="--lc:var(--${c})">
+    <span class="sev"></span><span class="grow" style="min-width:0"><span class="tt ellip">${esc(shortTitle(i))}</span><span class="ts ellip">${esc(i.cam_name)} · ${esc(kind(i.kind)[0])}</span>${r ? track(i, true) : ''}</span>
+    <span class="tm">${late ? `<span class="chip bad">${esc(late)}</span>` : since(i.t)}</span></button>`;
+}
+function siteMap(focusCam, small) {
+  const m = S.map || {}, pins = m.pins || {};
+  if (!m.v) return `<div class="mapph">${ic('map')}<span>No site map yet.</span>${isAdmin() ? '<a href="#setup/cameras">Add a floor plan or site photo</a>' : '<span class="small">An admin can add one.</span>'}</div>`;
+  const hot = new Set(consoleList().map((i) => i.cam));
+  return `<div class="smap${small ? ' sm' : ''}" style="aspect-ratio:${1 / (m.ratio || 0.6)}"><img src="${SRC.map(m.v)}" alt="Site map">${S.cams.filter((c) => pins[c.id]).map((c) => {
+    const [x, y] = pins[c.id], st = hot.has(c.id) ? 'hot' : c.state === 'offline' || c.state === 'tamper' ? 'warn' : 'ok';
+    return `<a class="pin ${st}${c.id === focusCam ? ' foc' : ''}" style="left:${x * 100}%;top:${y * 100}%" href="#camera/${esc(c.id)}" title="${esc(c.name)}"><i></i><span>${esc(c.name)}</span></a>`;
+  }).join('')}</div>`;
+}
+PAGES.live = function () {
+  const list = consoleList(), cams = S.cams, online = cams.filter((c) => c.state !== 'offline').length;
+  if (!list.find((i) => i.id === FOCUS)) FOCUS = list.length ? list[0].id : null;
+  const f = list.find((i) => i.id === FOCUS), onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
+  const issues = cams.filter((c) => c.state === 'offline' || c.state === 'tamper' || c.state === 'warn');
+  const status = list.length ? `<span class="cx-st bad"><span class="d"></span>${plural(list.length, 'alert')} need attention</span>` : `<span class="cx-st ok"><span class="d"></span>All clear</span>`;
+  let h = `<div class="cx"><header class="cx-top"><div class="grow" style="min-width:0"><div class="cx-site ellip">${esc(S.site || 'CamGuard')}</div><div class="small muted">${esc(S.profile_label || '')} · Operator console</div></div>
+    ${status}<div class="cx-kpi"><b class="tnum">${online}/${cams.length}</b><span>cameras live</span></div><div class="cx-kpi"><b class="tnum">${onShift.length}</b><span>guards on duty</span></div><div class="cx-kpi"><b class="tnum" id="cxClock">${hhmm(Date.now() / 1000)}</b><span>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</span></div></header>`;
+  // left: queue
+  const q = `<aside class="cx-q"><div class="cx-h"><b>Alerts</b><span class="chip">${list.length}</span><span class="grow"></span>${list.length > 1 ? '<span class="kbd">J</span><span class="kbd">K</span>' : ''}</div>
+    ${list.length ? `<div class="tks">${list.map((i) => ticket(i, i.id === FOCUS)).join('')}</div>` : `<div class="cx-empty">${ic('shield')}<b>Nothing to do</b><span>New alerts land here with a sound, most urgent first.</span></div>`}
+    <a class="cx-more" href="#response">Past alerts and response times</a></aside>`;
+  // centre: focused alert or all-clear
+  let c;
+  if (f) {
+    const r = f.response, v = verdictOf(f), late = lateText(r), [lt, lc] = lvl(f.level), cam = camById(f.cam);
+    c = `<section class="cx-f"><div class="row-flex" style="gap:8px;flex-wrap:wrap"><span class="chip ${lc}">${lt}</span><span class="chip">${ic(kind(f.kind)[1])}${esc(kind(f.kind)[0])}</span>${late ? `<span class="chip bad">${ic('alert')}${esc(late)}</span>` : ''}<span class="grow"></span><span class="small muted">${hms(f.t)} · ${since(f.t)} ago</span></div>
+      <h2 class="cx-title">${esc(shortTitle(f))}</h2><div class="small muted" style="margin-top:-6px">${esc(f.cam_name)}</div>
+      <div class="cx-media">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : `<div class="vid"><div class="ph">${ic(kind(f.kind)[1])}</div></div>`}</div>
+      <div class="why">${ic('scan')}<div><b>Why this alert</b><div>${esc(f.detail || 'Raised by the AI checks on this camera.')}</div></div></div>
+      ${r ? `<div class="cx-track">${track(f)}</div><div class="who">${r.guard ? avatar(r.guard.name) : ic('alert')}<span class="grow">${respLine(f)}</span>${r.guard && r.guard.phone ? `<a class="btn small" href="tel:${esc(r.guard.phone)}">${ic('phone')}Call</a>` : ''}</div>` : ''}
+      ${!v && can('decide') ? `<div class="big-choice"><button class="btn bad" onclick="askReal(${f.id})">${ic('siren')}Real incident<small>Key R</small></button><button class="btn" onclick="askNormal(${f.id})">${ic('check')}Normal activity<small>Key N</small></button></div>`
+        : v && v[1] === 'bad' && r && !r.closed && can('decide') ? `<button class="btn primary" onclick="askClose(${f.id})">${ic('folder')}Close the incident</button>` : ''}
+      <a class="small" href="#incident/${f.id}">Open full details, clip and history</a></section>`;
+  } else {
+    c = `<section class="cx-f"><div class="cx-clear">${ic('shield')}<div><h2>All clear</h2><div class="muted">${online} of ${cams.length} cameras watching · ${plural(onShift.length, 'guard')} on duty${issues.length ? ` · <b style="color:var(--warn)">${plural(issues.length, 'camera')} need a look</b>` : ''}</div></div></div>
+      ${cams.length ? `<div class="mosaic">${cams.map((cm) => `<a class="mz${cm.state === 'offline' || cm.state === 'tamper' ? ' warn' : ''}" href="#camera/${esc(cm.id)}">${vid(cm.id)}<span class="ellip">${esc(cm.name)}</span></a>`).join('')}</div>` : `<div class="cx-empty">${ic('cam')}<b>No cameras yet</b>${isAdmin() ? '<a href="#setup/cameras">Add the first camera</a>' : ''}</div>`}</section>`;
+  }
+  // right: map, guards
+  const side = `<aside class="cx-s"><div class="cx-card"><div class="cx-h"><b>Site map</b></div>${siteMap(f && f.cam)}</div>
+    <div class="cx-card"><div class="cx-h"><b>Guards</b><span class="chip">${onShift.length} on duty</span></div>${GUARDS.length ? GUARDS.slice(0, 8).map((g) => { const job = list.find((i) => i.response && i.response.guard && i.response.guard.id === g.id); return `<div class="gd">${avatar(g.name)}<span class="grow ellip"><b>${esc(g.name)}</b><br><span class="small muted">${job ? esc(STAGES[stageIdx(job.response)][1]) + ' · ' + esc(job.cam_name) : esc(g.status || 'On shift')}</span></span>${g.phone ? `<a class="btn small ghost" href="tel:${esc(g.phone)}" title="Call">${ic('phone')}</a>` : ''}</div>`; }).join('') : '<div class="small muted" style="padding:8px 2px">No guards added yet.</div>'}</div></aside>`;
+  return h + `<div class="cx-grid">${q}${c}${side}</div></div>`;
+};
+setInterval(() => { const e = $('cxClock'); if (e) e.textContent = hhmm(Date.now() / 1000); }, 15000);
+addEventListener('keydown', (e) => {
+  if (!ME || parts()[0] !== 'live' || e.target.closest('input,textarea,select,[contenteditable]') || $('dlg').open || e.metaKey || e.ctrlKey || e.altKey) return;
+  const list = consoleList(); if (!list.length) return;
+  const k = list.findIndex((i) => i.id === FOCUS);
+  if (e.key === 'j' || e.key === 'k') { e.stopImmediatePropagation(); focusInc(list[(k + (e.key === 'j' ? 1 : -1) + list.length) % list.length].id); }
+  const f = list[k]; if (!f || verdictOf(f) || !can('decide')) return;
+  if (e.key === 'r') { e.stopImmediatePropagation(); askReal(f.id); }
+  if (e.key === 'n') { e.stopImmediatePropagation(); askNormal(f.id); }
+}, true);
 function setCols(n) { wallCols = n; try { localStorage.cg_cols = n; } catch (e) { /* private */ } rerender(); }
 
 /* ---------- Incident detail: response tracker, verdict, guard, checklist, replay (UI3) ---------- */

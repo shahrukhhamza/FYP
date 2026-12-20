@@ -333,7 +333,27 @@ async function saveSite() {
   document.querySelectorAll('[data-g]').forEach((i) => { body[i.dataset.g][i.dataset.k] = i.value; });
   const r = await postJSON('/api/site', body); if (r.error) return toast(r.error); SITE = r; toast('Site settings saved'); await refreshState(); rerender();
 }
+let PIN_CAM = '';
+function mapEditor() {
+  const m = S.map || {}, ed = can('settings');
+  const opts = S.cams.map((c) => `<option value="${esc(c.id)}" ${PIN_CAM === c.id ? 'selected' : ''}>${esc(c.name)}${(m.pins || {})[c.id] ? '' : ' (not placed)'}</option>`).join('');
+  return `<div class="card pad" style="margin-top:var(--gap)"><div class="row-flex" style="margin-bottom:10px;flex-wrap:wrap;gap:8px"><div class="grow"><h2 style="font-size:17px;font-weight:800">Site map</h2><div class="small muted">Upload a floor plan or a photo of the site, then place each camera on it. Alerts light up on this map in the console.</div></div>
+    ${ed ? `<label class="btn small" style="cursor:pointer">${ic('upload')}${m.v ? 'Replace picture' : 'Upload a picture'}<input type="file" accept="image/*" class="hide" onchange="uploadMap(this.files[0])"></label>` : ''}</div>
+    ${m.v ? `${ed && S.cams.length ? `<div class="row-flex" style="gap:8px;margin-bottom:10px"><span class="small">Place:</span><select style="width:auto;min-width:220px" onchange="PIN_CAM=this.value">${'<option value="">Choose a camera</option>' + opts}</select><span class="small muted">then click on the map where it is.</span></div>` : ''}
+      <div style="max-width:900px">${siteMap(PIN_CAM, false).replace('class="smap', `onclick="placePin(event)" class="smap${ed ? ' edit' : ''}`)}</div>` : `<div class="mapph" style="border:1px dashed var(--line2);border-radius:12px">${ic('map')}<span>No picture yet. A simple drawing of the building, or a screenshot from Google Maps, is enough.</span></div>`}</div>`;
+}
+async function uploadMap(file) { if (!file) return; const r = await api('/api/map', { method: 'POST', body: fd({ file }) }); if (r.error) return toast(r.error); toast('Site map saved. Now place the cameras on it.'); await refreshState(); rerender(); }
+async function placePin(e) {
+  if (!PIN_CAM || !can('settings')) { if (can('settings')) toast('Choose a camera first, then click on the map'); return; }
+  e.preventDefault(); const b = e.currentTarget.getBoundingClientRect();
+  const pins = { ...(S.map.pins || {}), [PIN_CAM]: [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height] };
+  const r = await postJSON('/api/map/pins', { pins }); if (r.error) return toast(r.error);
+  S.map.pins = r.pins; const n = S.cams.find((c) => !r.pins[c.id]); PIN_CAM = n ? n.id : ''; rerender();
+}
 function setupCams() {
+  return setupCamsTable() + mapEditor();
+}
+function setupCamsTable() {
   if (!S.cams.length) return `<div class="card">${emptyState('cam', 'No cameras yet', 'Add scene cameras for gates, corridors and streets, and desk cameras for Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
   const ZT = { restricted: 'Restricted', curfew: 'After hours', loiter: 'Loitering', entry: 'Entry', desk: 'Desk area' };
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Camera</th><th>Kind</th><th>Zones and lines</th><th>Key areas</th><th>Status</th><th></th></tr></thead><tbody>${S.cams.map((c) => { const [t, cls] = camState(c); return `<tr><td><a href="#camera/${esc(c.id)}"><b>${esc(c.name)}</b></a><div class="small muted ellip" style="max-width:280px">${esc(c.source)}</div></td><td>${c.role === 'desk' ? `<span class="chip info">${ic('desk')}Desk · ${esc(c.operator || 'no operator')}</span>` : '<span class="chip">Scene</span>'}</td>

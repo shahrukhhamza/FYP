@@ -712,6 +712,34 @@ async def config_import(request: Request, u=Depends(need("settings"))):
     save_cams(); vault.add("config", {"action": "setup imported", "cameras_added": n, "by": u["username"]})
     return {"ok": True, "cameras_added": n}
 
+
+# ---------- site map: a floor plan or site photo with camera pins ----------
+MAP_PATH = f"{DATA}/sitemap.img"
+
+
+@app.post("/api/map")
+async def map_upload(file: UploadFile = File(...), u=Depends(need("settings"))):
+    data = await file.read()
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None: return JSONResponse({"error": "That file is not a picture. Use a JPG or PNG of the floor plan or the site."}, 400)
+    if img.shape[1] > 2000: img = cv2.resize(img, (2000, int(2000 * img.shape[0] / img.shape[1])))
+    open(MAP_PATH, "wb").write(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes())
+    s = settings(); s["map_v"] = int(time.time()); s["map_ratio"] = round(img.shape[0] / img.shape[1], 4); jsave(SET_PATH, s)
+    vault.add("config", {"action": "site map uploaded", "by": u["username"]}); return {"ok": True}
+
+
+@app.get("/sitemap")
+def map_image(u=Depends(need("view"))):
+    if not os.path.isfile(MAP_PATH): return Response(status_code=404)
+    return FileResponse(MAP_PATH, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/map/pins")
+async def map_pins(request: Request, u=Depends(need("settings"))):
+    j = await request.json(); s = settings()
+    s["map_pins"] = {str(k)[:12]: [min(1.0, max(0.0, float(v[0]))), min(1.0, max(0.0, float(v[1])))] for k, v in (j.get("pins") or {}).items() if isinstance(v, list) and len(v) == 2}
+    jsave(SET_PATH, s); return {"ok": True, "pins": s["map_pins"]}
+
 @app.get("/stream/{cid}")
 def stream(cid: str, u=Depends(need("view"))):
     def gen():
@@ -787,6 +815,7 @@ def state_for(u):
             "incidents": [inc_public(i) for i in inc[:200]],
             "telegram": bool(s["token"] and s["chat"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
             "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""), "mode": s["mode"],
+            "map": {"v": s.get("map_v") if os.path.isfile(MAP_PATH) else None, "ratio": s.get("map_ratio", 0.6), "pins": s.get("map_pins", {})},
             "models": {"pose": "yolov8n-pose" if not vision.MODEL_ERR.get("yolov8n-pose.pt") else "unavailable: " + vision.MODEL_ERR["yolov8n-pose.pt"]},
             "t": time.time()}
 
