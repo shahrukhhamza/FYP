@@ -679,7 +679,7 @@ def readiness(u=Depends(need("view"))):
         item("guards", f"{len(gs)} guards added", gs, "Guards are who the system dispatches.", "#setup/people"),
         item("cover", "Every camera is covered by a guard", cl and all(any(c.name in (g.get('cams') or []) for g in gs) for c in scene), "Alerts go only to guards who cover the camera.", "#setup/people"),
         item("phones", "Every guard can sign in on a phone", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
-        item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/alerts", "want"),
+        item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/site", "want"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
         item("models", "AI models are loaded", os.path.isfile(f"{BASE}/weights/weapon.pt"), "The weapon model file is in the weights folder.", "", "want"),

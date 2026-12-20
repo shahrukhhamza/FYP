@@ -250,7 +250,7 @@ async function pbSave() { const r = await postJSON('/api/playbooks', PBEDIT); if
 let RESP = null, respDays = 7, respT = null;
 ONROUTE.response = () => { RESP = null; const load = async () => { if (parts()[0] !== 'response') return; const r = await api('/api/responses?days=' + respDays); if (r.metrics) { RESP = r; rerender(); } clearTimeout(respT); respT = setTimeout(load, 5000); }; load(); };
 PAGES.response = function () {
-  let h = `<div class="top"><div><h1>Response</h1><div class="sub">Every alert sends a guard. This page shows how fast they answered and arrived, what was real, and why the rest were normal.</div></div>
+  let h = `<div class="top"><div><h1>Alerts</h1><div class="sub">Every alert sends a guard automatically. Here you see how fast they came and whether each alert was real or normal.</div></div>
     <div class="acts"><div class="seg" role="group" aria-label="Period">${[[1, 'Today'], [7, '7 days'], [30, '30 days']].map(([d, l]) => `<button class="${respDays === d ? 'on' : ''}" onclick="respDays=${d};ONROUTE.response()">${l}</button>`).join('')}</div>${can('dispatch') ? `<a class="btn" href="#sim">${ic('lab')}Run a drill</a>` : ''}</div></div>`;
   if (!RESP) return h + '<div class="skeleton" style="height:260px"></div>';
   const m = RESP.metrics, t = (x) => (x == null ? '—' : mmss(x));
@@ -278,13 +278,13 @@ ONROUTE.setup = async (tab) => {
   const [s, u] = await Promise.all([api('/api/site'), can('users') ? api('/api/users') : Promise.resolve([])]);
   SITE = s; USERS = Array.isArray(u) ? u : []; rerender();
 };
-const SETUP_TABS = [['golive', 'Go-live check', 'view'], ['site', 'Site', 'view'], ['cameras', 'Cameras and zones', 'view'], ['people', 'Guards', 'view'], ['accounts', 'Accounts', 'users'], ['alerts', 'Alert delivery', 'settings'], ['roles', 'Roles', 'view']];
+const SETUP_TABS = [['golive', 'Get started', 'view'], ['cameras', 'Cameras', 'view'], ['people', 'People', 'view'], ['site', 'Site and alerts', 'view'], ['advanced', 'More', 'view']];
 PAGES.setup = function (tab) {
   const tabs = SETUP_TABS.filter((t) => can(t[2])); tab = tabs.find((t) => t[0] === tab) ? tab : 'golive';
-  let h = `<div class="top"><div><h1>Setup</h1><div class="sub">The site, its cameras and zones, the people on duty, and who can sign in.</div></div><div class="acts">${tab === 'cameras' && can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : tab === 'people' && can('users') ? `<button class="btn primary" onclick="editGuard()">${ic('plus')}Add guard</button>` : tab === 'accounts' ? `<button class="btn primary" onclick="addAccount()">${ic('plus')}Add account</button>` : ''}</div></div>`;
+  let h = `<div class="top"><div><h1>Setup</h1><div class="sub">Follow the tabs from left to right the first time. Everything you need to start is under Get started.</div></div><div class="acts">${tab === 'cameras' && can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : tab === 'people' && can('users') ? `<button class="btn" onclick="addAccount()">${ic('plus')}Add sign-in account</button><button class="btn primary" onclick="editGuard()">${ic('plus')}Add guard</button>` : ''}</div></div>`;
   h += `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#setup/${k}" class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
   if (!SITE) return h + '<div class="skeleton" style="height:260px"></div>';
-  return h + ({ golive: setupGolive, site: setupSite, cameras: setupCams, people: setupPeople, accounts: setupAccounts, alerts: setupAlerts, roles: setupRoles }[tab])();
+  return h + ({ golive: setupGolive, cameras: setupCams, people: setupPeopleAll, site: setupSiteAll, advanced: setupMore }[tab])();
 };
 let READY = null;
 function setupGolive() {
@@ -302,6 +302,18 @@ async function importSetup(file) {
   const r = await postJSON('/api/config/import', j); if (r.error) return toast(r.error);
   toast(`Setup restored. ${r.cameras_added} camera${r.cameras_added === 1 ? '' : 's'} added.`); SITE = null; READY = null; await refreshState(); location.reload();
 }
+const sec = (t, sub) => `<div style="margin:26px 0 10px"><h2 style="font-size:17px;font-weight:800">${t}</h2>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+function setupPeopleAll() {
+  return sec('Guards', 'The people who get sent when something happens. Each guard covers some cameras.').replace('margin:26px 0 10px', 'margin:4px 0 10px') + setupPeople() +
+    (can('users') ? sec('Sign-in accounts', 'Who can open this app. Give each guard an account so they can use the phone app.') + setupAccounts() : '');
+}
+function setupSiteAll() {
+  return setupSite() + (can('settings') ? sec('Alerts to a phone (Telegram)', 'Optional. Real alerts also reach a Telegram group.') + setupAlerts() : '');
+}
+function setupMore() {
+  const t = [['health', 'pulse', 'Camera health', 'Uptime and lens condition of each camera over the last week.'], ['playbooks', 'flow', 'Playbooks', 'Who is alerted, in what order, when each kind of alert is raised.'], ['sim', 'lab', 'Simulator and drills', 'Practise: run a fake alert and watch the guard respond.'], ['check', 'scan', 'Check a photo or video', 'Find out if a file was edited or faked.']].filter((x) => x[0] !== 'check' || can('check'));
+  return `<div class="cols" style="--min:260px">${t.map(([k, i, n, d]) => `<a class="card pad" href="#${k}" style="display:block"><div class="row-flex" style="margin-bottom:6px">${ic(i)}<b>${n}</b></div><div class="small muted">${d}</div></a>`).join('')}</div>${sec('What each role can do')}${setupRoles()}`;
+}
 function setupSite() {
   const s = SITE, ed = can('settings') ? '' : 'disabled';
   const num = (grp, k, label) => `<label class="field"><span>${label}</span><input type="number" min="1" ${ed} value="${s[grp][k]}" data-g="${grp}" data-k="${k}"></label>`;
@@ -309,8 +321,8 @@ function setupSite() {
     <fieldset class="field" style="border:0;padding:0;margin-inline:0"><legend>What this site is</legend><div class="cols" style="--min:200px">${Object.entries(s.profiles).map(([k, p]) => `<label class="profile-card"><span class="row-flex"><input type="radio" name="prof" value="${k}" ${s.profile === k ? 'checked' : ''} ${ed}><b>${esc(p.label)}</b></span><span class="small muted">${esc(p.text)}</span></label>`).join('')}</div><span class="hint">The profile sets the starting limits below. Change any of them for your site.</span></fieldset>
     <label class="checks" style="margin:4px 0 14px"><label><input type="checkbox" id="autoD" ${s.auto_dispatch !== false ? 'checked' : ''} ${ed}>Send the nearest guard automatically the moment an alert is raised</label></label>
     <label class="field"><span>Duty officer phone</span><input id="dutyP" ${ed} value="${esc(s.duty_phone)}" placeholder="+92 300 1234567"><span class="hint">The owner page calls this number.</span></label></div>
-    <div class="card pad"><div class="section-t">Staff Watch limits (seconds)</div><div class="cols" style="--min:160px">${num('staff', 'sleep_s', 'Eyes closed or head down')}${num('staff', 'away_s', 'Away from desk')}${num('staff', 'phone_s', 'Phone in hand')}${num('staff', 'look_s', 'Not facing screens')}${num('staff', 'grace_s', 'Time to answer a nudge')}</div></div>
-    <div class="card pad"><div class="section-t">Suspicious activity limits (seconds)</div><div class="cols" style="--min:160px">${num('scene', 'loiter_s', 'Loitering')}${num('scene', 'unattended_s', 'Unattended bag')}</div></div>
+    <details class="card pad"><summary style="cursor:pointer;font-weight:700">Fine-tune the limits (optional, the defaults are fine)</summary><div class="section-t" style="margin-top:12px">Staff Watch limits (seconds)</div><div class="cols" style="--min:160px">${num('staff', 'sleep_s', 'Eyes closed or head down')}${num('staff', 'away_s', 'Away from desk')}${num('staff', 'phone_s', 'Phone in hand')}${num('staff', 'look_s', 'Not facing screens')}${num('staff', 'grace_s', 'Time to answer a nudge')}</div></div>
+    <div class="section-t" style="margin-top:14px">Suspicious activity limits (seconds)</div><div class="cols" style="--min:160px">${num('scene', 'loiter_s', 'Loitering')}${num('scene', 'unattended_s', 'Unattended bag')}</div></details>
     ${can('settings') ? '<div><button class="btn primary">Save site settings</button></div>' : ''}</div>
     <div class="side"><div class="card pad"><div class="section-t">Phone pages</div><p class="small muted" style="margin-bottom:10px">Open these on a phone and add them to the home screen.</p><div class="list" style="border:1px solid var(--line);border-radius:10px"><a class="item" href="${SRC.page('staff')}" target="_blank">${ic('siren')}<span class="grow"><span class="t">Guard app</span><br><span class="s">Guards sign in with a guard account: alert, on my way, on scene, real or normal, silent duress</span></span></a><a class="item" href="${SRC.page('owner')}" target="_blank">${ic('user')}<span class="grow"><span class="t">Duty officer view</span><br><span class="s">Status at a glance, open alerts, one-tap call</span></span></a></div></div></div></form>`;
 }
@@ -504,3 +516,6 @@ PAGES.account = function () {
 async function changePw() { const r = await post('/api/password', { old: $('op').value, new: $('np').value }); if (r.error) $('perr').textContent = r.error; else { toast('Password changed'); $('op').value = $('np').value = ''; $('perr').textContent = ''; } }
 
 boot();
+
+/* Health, Playbooks and Simulator live under Setup > More: give them a way back. */
+['health', 'playbooks', 'sim', 'check'].forEach((k) => { const f = PAGES[k]; if (f) PAGES[k] = (...a) => crumb('#setup/more'.replace('more', 'advanced'), 'Setup') + f(...a); });

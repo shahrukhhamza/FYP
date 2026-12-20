@@ -226,12 +226,12 @@ async function imHere(id) { await post(`/api/staffwatch/${id}/ack`); nudgeShown 
 
 /* ---------- navigation ---------- */
 const NAV = [
-  ['live', 'Command', 'live', 'view'], ['response', 'Response', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'], ['health', 'Health', 'pulse', 'view'],
-  ['cases', 'Cases', 'folder', 'audit'], ['playbooks', 'Playbooks', 'flow', 'view'], ['setup', 'Setup', 'gear', ['cameras', 'users', 'settings']], ['sim', 'Simulator', 'lab', 'view'],
+  ['live', 'Home', 'live', 'view'], ['response', 'Alerts', 'siren', 'view'], ['staff', 'Staff Watch', 'desk', 'view'],
+  ['cases', 'Cases', 'folder', 'audit'], ['setup', 'Setup', 'gear', 'view'],
 ];
 const allowed = (p) => (Array.isArray(p) ? p.some(can) : can(p));
 const parts = () => (location.hash.slice(1) || 'live').split('/');
-const ACTIVE = { incident: 'live', camera: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
+const ACTIVE = { health: 'setup', playbooks: 'setup', sim: 'setup', incident: 'live', camera: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
 function nav() {
   const cur = parts()[0], n = activeIncidents().length, active = ACTIVE[cur] ?? cur;
   const staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
@@ -383,7 +383,7 @@ PAGES.live = function () {
   const shown = wallFilter === 'issues' ? issues : wallFilter === 'desks' ? cams.filter((c) => c.role === 'desk') : cams;
   const onShift = GUARDS.filter((g) => (g.status || 'On shift') === 'On shift');
   let h = `<div class="top"><div><h1>${esc(S.site || 'Command Center')}</h1><div class="sub">${esc(S.profile_label || '')} · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
-    <div class="acts">${can('check') ? `<a class="btn" href="#check">${ic('scan')}Check a file</a>` : ''}${can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : ''}</div></div>`;
+    <div class="acts">${can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add camera</button>` : ''}</div></div>`;
   h += `<div class="stats" style="margin-bottom:var(--gap)">
     <div class="stat"><div class="l">Active incidents</div><div class="n" style="color:${act.length ? 'var(--bad)' : 'var(--ok)'}">${act.length}</div><div class="s">${late.length ? `<b style="color:var(--bad)">${late.length} late</b> · ` : ''}${act.length ? plural(act.filter((i) => i.response.guard).length, 'guard') + ' responding' : 'All calm'}</div></div>
     <a class="stat" href="#response"><div class="l">Time to reach the scene</div><div class="n">${sc.length ? mmss(sc.reduce((a, b) => a + b, 0) / sc.length) : '—'}</div><div class="s">Average today · ${real} real · ${normal} normal</div></a>
@@ -401,10 +401,7 @@ PAGES.live = function () {
   const pend = pending();
   const queue = `<div class="card"><div class="card-h"><h2>Is it real?</h2><span class="s">${pend.length ? '<span class="kbd">J</span> <span class="kbd">K</span> to move' : ''}</span></div>
     ${pend.length ? `<div class="q">${pend.slice(0, 12).map((i) => queueItem(i)).join('')}</div>` : `<div class="pad row-flex" style="color:var(--ok)">${ic('shield')}<span style="color:var(--ink2)">Nothing waiting. New alerts appear here and in the red bar, with a sound.</span></div>`}</div>`;
-  const recent = S.incidents.filter((i) => !isActive(i) && i.status !== 'pending_confirm').slice(0, 5);
-  const side = `<div class="side">${queue}
-    ${recent.length ? `<div class="card"><div class="card-h"><h2>Recently closed</h2><a class="small" href="#response">All</a></div><div class="q">${recent.map((i) => queueItem(i)).join('')}</div></div>` : ''}
-    <div class="card"><div class="card-h"><h2>Activity</h2></div><div class="list">${S.events.length ? S.events.slice(0, 10).map(eventRow).join('') : '<div class="item muted">Quiet so far.</div>'}</div></div></div>`;
+  const side = `<div class="side">${queue}<a class="btn" href="#response" style="justify-content:center">See all alerts and past incidents</a></div>`;
   return h + `<div class="split"><div style="min-width:0">${wall}</div>${side}</div>`;
 };
 function setCols(n) { wallCols = n; try { localStorage.cg_cols = n; } catch (e) { /* private */ } rerender(); }
@@ -415,14 +412,14 @@ let PB = null;
 ONROUTE.incident = async (id) => { const i = S && S.incidents.find((x) => String(x.id) === id); if (i) seen(i); if (!PB) { const p = await api('/api/playbooks'); PB = Array.isArray(p) ? p : []; rerender(); } };
 PAGES.incident = function (id) {
   const i = S.incidents.find((x) => String(x.id) === id);
-  if (!i) return crumb('#live', 'Command Center') + `<div class="card">${emptyState('inbox', 'Alert not found', 'It may be older than the last 200 alerts kept on screen. Cases keep confirmed alerts for good.')}</div>`;
+  if (!i) return crumb('#live', 'Home') + `<div class="card">${emptyState('inbox', 'Alert not found', 'It may be older than the last 200 alerts kept on screen. Cases keep confirmed alerts for good.')}</div>`;
   if (!SEEN.has(alarmKey(i))) setTimeout(() => seen(i));
   const [lt, lc] = lvl(i.level), [kt, ki] = kind(i.kind), cam = camById(i.cam), r = i.response, v = verdictOf(i), late = lateText(r);
   const pend = pending(), idx = pend.findIndex((x) => x.id === i.id);
   const nav2 = pend.length > 1 && idx >= 0 ? `<span class="small muted">${idx + 1} of ${pend.length} waiting</span>` : '';
   const pb = (PB || []).find((p) => p.name === i.playbook) || (PB || []).find((p) => (p.applies || []).includes(i.kind));
   const stChip = r && r.closed ? '<span class="chip">Closed</span>' : v ? `<span class="chip ${v[1]}">${v[0]}</span>` : '<span class="chip warn">Not checked yet</span>';
-  let h = crumb('#live', 'Command Center') + `<div class="top"><div class="grow" style="min-width:0"><div class="row-flex"><span class="chip ${lc}"><span class="d"></span>${lt}</span><span class="chip">${ic(ki)}${esc(kt)}</span>${stChip}${late ? `<span class="chip bad">${ic('alert')}${late}</span>` : ''}${i.drill ? '<span class="chip info">Drill</span>' : ''}${nav2}</div>
+  let h = crumb('#live', 'Home') + `<div class="top"><div class="grow" style="min-width:0"><div class="row-flex"><span class="chip ${lc}"><span class="d"></span>${lt}</span><span class="chip">${ic(ki)}${esc(kt)}</span>${stChip}${late ? `<span class="chip bad">${ic('alert')}${late}</span>` : ''}${i.drill ? '<span class="chip info">Drill</span>' : ''}${nav2}</div>
     <h1 style="margin-top:8px">${esc(i.title)}</h1><div class="sub">#${i.id} · ${esc(i.cam_name)} · ${dateTime(i.t)} (${ago(i.t)})</div></div></div>`;
   const player = i.clip ? `<div data-clip="${i.id}" data-frames="${i.clip}"></div>` : i.has_snap ? `<div class="player">${vid(null, { snap: i.id, cls: 'contain' })}<div class="bar">${ic('film')}<span>Saving the clip: 5 seconds before and after...</span></div></div>` : cam ? `<div class="player">${vid(cam.id, { cls: 'contain', over: tileOver(cam) })}</div>` : `<div class="card">${emptyState(ki, 'No picture for this alert', 'It came from the staff app or a camera that was offline.')}</div>`;
   const tl = (i.timeline || []).map((x) => ({ t: x.t, w: x.what, c: /Real|Confirmed|Police|No answer|Nobody/.test(x.what) ? 'bad' : /Normal|not real|closed/i.test(x.what) ? 'ok' : /sent|on the way|on scene/.test(x.what) ? 'info' : 'warn' }))
