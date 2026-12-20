@@ -14,8 +14,8 @@
 - First screen creates the administrator. Keep the laptop plugged in and stop it sleeping.
 - Everything is saved in the `data/` folder. To use Supabase instead, copy `.env.example` to `.env` and fill `DATABASE_URL`.
 
-### Free public link from the laptop (optional)
-Install Cloudflare's `cloudflared`, then run `cloudflared tunnel --url http://localhost:8000`. It prints a public https address that works while the laptop and the app are on. No account needed for the temporary link; use a free Cloudflare account and your own domain for a permanent one.
+### Free public link from the laptop (no account, no card)
+Double-click `start-online.bat` (Windows) or run `./start-online.sh` (Mac/Linux). It downloads Cloudflare's tunnel tool once, starts the app, and prints a public `https://....trycloudflare.com` link you can open from any phone or send to the panel. The link changes each time you start it and works only while this window and the computer stay on. A permanent address on your own domain needs a free Cloudflare account and a named tunnel (later).
 
 ## 2. Oracle Cloud Always Free server (24/7, free)
 Oracle's free tier includes an Ampere A1 machine (up to 4 CPUs and 24 GB RAM). It needs a card for identity checks and is sometimes out of stock; try another time of day if creation fails. You choose your region once and cannot change it later.
