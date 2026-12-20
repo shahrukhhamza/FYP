@@ -305,28 +305,43 @@ const ADMIN_NAV = [
   ['response', 'Alerts', 'siren'], ['setup/site', 'Settings', 'gear'], ['setup/advanced', 'More', 'grid'],
 ];
 const isAdmin = () => !!ME && ME.role === 'admin';
-const viewMode = () => { let v = 'admin'; try { v = localStorage.cg_view || 'admin'; } catch (e) { /* private */ } return isAdmin() && v === 'admin' ? 'admin' : 'monitor'; };
+const viewMode = () => (isAdmin() ? 'admin' : 'monitor');
 const solo = () => !!S && S.mode === 'solo';
 const staffRelevant = () => !!S && (S.profile !== 'hostel' || S.cams.some((c) => c.role === 'desk'));
-function setView(v) { try { localStorage.cg_view = v; } catch (e) { /* private */ } location.hash = v === 'admin' ? '#setup/golive' : '#live'; lastRoute = ''; route(); }
+function setView(v) { location.hash = v === 'admin' ? '#setup/golive' : '#live'; }
 const allowed = (p) => (Array.isArray(p) ? p.some(can) : can(p));
-const parts = () => (location.hash.slice(1) || (viewMode() === 'admin' ? 'setup/golive' : 'live')).split('/');
+const parts = () => (location.hash.slice(1) || 'home').split('/');
 const ADMIN_ACTIVE = { zones: 'setup/cameras', camera: 'setup/cameras', person: 'setup/people', health: 'setup/advanced', playbooks: 'setup/advanced', sim: 'setup/advanced', check: 'setup/advanced', staff: 'setup/advanced', cases: 'setup/advanced', case: 'setup/advanced', log: 'setup/advanced', incident: 'response', account: '' };
 const ACTIVE = { camera: 'wall', health: 'setup', playbooks: 'setup', sim: 'setup', incident: 'live', check: 'live', person: 'setup', zones: 'setup', case: 'cases', log: 'cases', account: '' };
+/* Apps, Odoo style: a home screen of app icons; each app opens on its own with its own small menu. */
+function appsList() {
+  const n = consoleList().length, staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
+  return [
+    { k: 'console', n: 'Console', i: 'live', g: ['#FF8A5B', '#E5484D'], go: '#live', show: can('view'), badge: n, d: 'Live alerts, one at a time', match: ['live', 'incident'], menu: [] },
+    { k: 'cameras', n: 'Cameras', i: 'cam', g: ['#62B0FF', '#2F6FDB'], go: '#wall', show: can('view'), d: 'Live wall, zones, site map, health', match: ['wall', 'camera', 'zones', 'health', 'check', 'setup/cameras'], menu: [['Live wall', '#wall'], can('cameras') && ['Manage and zones', '#setup/cameras'], ['Health', '#health'], can('check') && ['Check a file', '#check']] },
+    { k: 'alerts', n: 'Alerts', i: 'siren', g: ['#FFC94D', '#F08A24'], go: '#response', show: can('view'), d: 'History and response times', match: ['response'], menu: [] },
+    { k: 'staff', n: 'Staff Watch', i: 'desk', g: ['#B98CFF', '#7C4DDB'], go: '#staff', show: can('view') && staffRelevant(), badge: staffBad, d: 'Is the control room awake', match: ['staff'], menu: [] },
+    { k: 'cases', n: 'Cases', i: 'folder', g: ['#45D6BC', '#13917A'], go: '#cases', show: can('audit'), d: 'Incidents and evidence', match: ['cases', 'case', 'log'], menu: [['Cases', '#cases'], ['Evidence log', '#log']] },
+    { k: 'people', n: 'People', i: 'people', g: ['#5BD68F', '#16884A'], go: '#setup/people', show: can('users') || isAdmin(), d: 'Guards and sign-in accounts', match: ['person', 'setup/people'], menu: [] },
+    { k: 'drills', n: 'Drills', i: 'lab', g: ['#FF92C6', '#D6457F'], go: '#sim', show: can('view'), d: 'Practise a response', match: ['sim'], menu: [] },
+    { k: 'settings', n: 'Settings', i: 'gear', g: ['#A9B4C2', '#5B6878'], go: '#setup/golive', show: isAdmin(), d: 'Go-live check, site, alerts', match: ['setup/golive', 'setup/site', 'setup/advanced', 'playbooks'], menu: [['Go-live check', '#setup/golive'], ['Site and alerts', '#setup/site'], !solo() && ['Playbooks', '#playbooks'], ['Roles', '#setup/advanced']] },
+  ].filter((a) => a.show).map((a) => ({ ...a, menu: a.menu.filter(Boolean) }));
+}
+const routeKey = () => { const p = parts(); return p[0] === 'setup' ? 'setup/' + (p[1] || 'golive') : p[0]; };
+const curApp = () => appsList().find((a) => a.match.includes(routeKey()));
 function nav() {
   if (!ME) return;
-  const cur = parts()[0], n = activeIncidents().length, adm = viewMode() === 'admin';
-  const active = adm ? (cur === 'setup' ? 'setup/' + (parts()[1] || 'golive') : ADMIN_ACTIVE[cur] ?? cur) : (ACTIVE[cur] ?? cur);
-  const staffBad = STAFF ? STAFF.desks.filter((d) => d.nudge).length : 0;
-  const list = adm ? ADMIN_NAV : MON_NAV.filter((x) => allowed(x[3]) && (x[0] !== 'staff' || staffRelevant()));
-  let h = `<div class="sec">${adm ? 'Administration' : 'Monitoring'}</div>` + list.map(([k, label, icon]) => {
-    const b = (k === (adm ? 'response' : 'live')) && n ? n : k === 'staff' && staffBad ? staffBad : 0;
-    return `<a href="#${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''} title="${label}">${ic(icon)}<span class="l">${label}</span>${b ? `<span class="badge">${b}</span>` : ''}</a>`;
-  }).join('');
+  const n = consoleList().length, app = curApp(), key = '#' + parts().join('/');
+  const name = app ? `<span class="appdot" style="--g1:${app.g[0]};--g2:${app.g[1]}">${ic(app.i)}</span><b>${app.n}</b>` : parts()[0] === 'home' ? '' : parts()[0] === 'account' ? '<b>My account</b>' : '';
+  if ($('appName').innerHTML !== name) $('appName').innerHTML = name;
+  const menu = app && app.menu.length > 1 ? app.menu : [];
+  const sel = menu.find((m) => m[1] === key) || menu.find((m) => key.startsWith(m[1])) || menu[0];
+  const h = menu.map(([l, r]) => `<a href="${r}" class="${sel && sel[1] === r ? 'on' : ''}">${l}</a>`).join('');
   if ($('nav').innerHTML !== h) $('nav').innerHTML = h;
-  const ws = isAdmin() ? `<div class="ws" role="group" aria-label="Workspace"><button class="${adm ? 'on' : ''}" onclick="setView('admin')" title="Admin">${ic('gear')}<span class="l">Admin</span></button><button class="${adm ? '' : 'on'}" onclick="setView('monitor')" title="Live monitoring">${ic('live')}<span class="l">Live</span>${n && adm ? `<span class="badge">${n}</span>` : ''}</button></div>` : '';
-  if ($('wsSwitch').innerHTML !== ws) $('wsSwitch').innerHTML = ws;
-  const me = `${avatar(ME.full_name)}<span class="tx grow"><span class="nm ellip">${esc(ME.full_name)}</span><span class="rl ellip">${esc(ME.role_label || ROLES[ME.role] || '')}</span></span><svg class="ud" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>`;
+  const al = `${ic('bell')}${n ? `<span class="badge">${n}</span>` : ''}`;
+  if ($('tbAlerts').innerHTML !== al) $('tbAlerts').innerHTML = al;
+  $('tbAlerts').classList.toggle('hot', !!n);
+  const me = `${avatar(ME.full_name)}<span class="tx"><span class="nm ellip">${esc(ME.full_name.split(' ')[0])}</span></span><svg class="ud" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>`;
   if ($('meBtn').innerHTML !== me) $('meBtn').innerHTML = me;
   document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
 }
@@ -483,6 +498,16 @@ PAGES.wall = function () {
   const queue = `<div class="card"><div class="card-h"><h2>Is it real?</h2><span class="s">${pend.length ? '<span class="kbd">J</span> <span class="kbd">K</span> to move' : ''}</span></div>
     ${pend.length ? `<div class="q">${pend.slice(0, 12).map((i) => queueItem(i)).join('')}</div>` : `<div class="pad row-flex" style="color:var(--ok)">${ic('shield')}<span style="color:var(--ink2)">Nothing waiting. New alerts appear here and in the red bar, with a sound.</span></div>`}</div>`;
   return h + wall;
+};
+
+/* ---------- Home: the app launcher ---------- */
+LIVE.add('home');
+PAGES.home = function () {
+  const n = consoleList().length, hr = new Date().getHours();
+  const hello = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  return `<div class="home"><div class="hello"><h1>${hello}, ${esc(ME.full_name.split(' ')[0])}</h1>
+    <a class="hstat ${n ? 'bad' : 'ok'}" href="${n ? '#live' : '#wall'}"><span class="d"></span>${n ? `${plural(n, 'alert')} need attention. Open the console` : `All clear at ${esc(S.site || 'your site')}`}<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>
+    <div class="apps">${appsList().map((a) => `<a class="appi" href="${a.go}"><span class="ico" style="--g1:${a.g[0]};--g2:${a.g[1]}">${ic(a.i)}${a.badge ? `<span class="badge">${a.badge}</span>` : ''}</span><span class="nm">${a.n}</span><span class="dd">${a.d}</span></a>`).join('')}</div></div>`;
 };
 
 /* ---------- Operator console: queue, focused alert, site map (exception-based, after Avigilon FoA, Genetec, Verkada) ---------- */
