@@ -1,22 +1,50 @@
-# Putting CamGuard online
+# Running CamGuard: free options
 
-## What runs where
-- **The app** (this repo, a Python server that also runs the AI models) runs on a host that can run Docker: Render, Railway, Fly.io, or any VPS.
-- **Supabase** stores the data: accounts, incidents, cases, guards, playbooks, settings and the evidence log (a Postgres database). Supabase cannot run the app itself.
-- **Photos and clip frames** are written to `DATA_DIR` (`/data`). Mount a persistent volume there, or they are lost when the host restarts. (They are small; moving them to Supabase Storage is a possible next step.)
+**How the pieces fit.** The app is one Python server (screens, login, live video, AI models, alerts). Supabase is only the database it can use. The server must run somewhere that stays on: your laptop, or a free Oracle Cloud server.
 
-## Steps
-1. **Supabase:** open your project, Project Settings, Database, Connection string. Copy the *Session pooler* string and put your database password in it. You do not create any tables: the app creates `kv`, `users` and `vault` on first start and turns on row level security for them.
-2. **Host:** create a new web service from this GitHub repo using the `Dockerfile`. Set these environment variables in the host's settings (not in the code):
-   - `DATABASE_URL` the string from step 1
-   - `SECRET_KEY` any long random string
-   - `DATA_DIR` `/data`, and attach a volume mounted at `/data`
-   - Use at least 2 GB of memory; the AI models need it. Without a GPU, expect a handful of cameras per core.
-3. Open the service URL. The first screen creates the administrator. Open `/staff` on guards' phones and `/owner` for the owner.
-4. Telegram alerts: Setup, Alert delivery, paste the bot token and chat id.
+| Where | Cost | Needs internet | Best for |
+|---|---|---|---|
+| Laptop, local files | Free | No | The defence day (cannot be broken by venue Wi-Fi) |
+| Laptop + free tunnel | Free | Yes | Letting someone remote open it for a while |
+| Oracle Cloud Always Free server | Free (card needed for identity check) | Yes | "It's live" 24/7, later with your own domain |
+
+## 1. Laptop (offline, safest for the demo)
+- Mac or Linux: `./run-local.sh`. Windows: double-click `run-local.bat`. Needs Python 3.10 to 3.12.
+- Open http://localhost:8000. On a phone on the same Wi-Fi or hotspot, open `http://<laptop IP>:8000`. Allow Python through the firewall if asked.
+- First screen creates the administrator. Keep the laptop plugged in and stop it sleeping.
+- Everything is saved in the `data/` folder. To use Supabase instead, copy `.env.example` to `.env` and fill `DATABASE_URL`.
+
+### Free public link from the laptop (optional)
+Install Cloudflare's `cloudflared`, then run `cloudflared tunnel --url http://localhost:8000`. It prints a public https address that works while the laptop and the app are on. No account needed for the temporary link; use a free Cloudflare account and your own domain for a permanent one.
+
+## 2. Oracle Cloud Always Free server (24/7, free)
+Oracle's free tier includes an Ampere A1 machine (up to 4 CPUs and 24 GB RAM). It needs a card for identity checks and is sometimes out of stock; try another time of day if creation fails. You choose your region once and cannot change it later.
+
+1. Create an account at oracle.com/cloud/free. Pick a large region.
+2. Compute, Instances, Create instance: image **Ubuntu 22.04**, shape **VM.Standard.A1.Flex** with 4 OCPU and 24 GB, add your SSH key, and keep the public IP.
+3. Networking, your VCN, Security List: add Ingress rules for TCP **80** and **443** from `0.0.0.0/0`.
+4. Connect: `ssh ubuntu@<public IP>`. Then open the same ports inside the machine and install Docker:
+   ```
+   sudo iptables -I INPUT -p tcp --dport 80 -j ACCEPT
+   sudo iptables -I INPUT -p tcp --dport 443 -j ACCEPT
+   sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git
+   sudo usermod -aG docker $USER && newgrp docker
+   ```
+5. Get the app and its settings:
+   ```
+   git clone https://github.com/shahrukhhamza/FYP && cd FYP
+   cp .env.example .env && nano .env
+   ```
+   Fill `DATABASE_URL` (Supabase, Project Settings, Database, Connection string, Session pooler), `SECRET_KEY` (any long random text), and `DOMAIN`. Until you own a domain, use your IP with dashes plus `.sslip.io`, for example `129-146-1-2.sslip.io`.
+6. Start: `docker compose up -d --build`. The first build takes 10 to 20 minutes. Then open `https://<your DOMAIN>`.
+7. Your own domain later: add an **A record** from the domain (or a subdomain) to the server's public IP, set `DOMAIN` in `.env` to it, and run `docker compose up -d`. https renews itself.
+8. Update later: `git pull && docker compose up -d --build`.
+
+## Supabase
+You do not create tables. On first start the app creates `kv`, `users` and `vault` and turns on row level security for them. Photos and clip frames are kept in the `/data` volume.
 
 ## Things to know
-- **Cameras must be reachable from the host.** A cloud server cannot see an `rtsp://192.168...` camera on your local network. Options: upload recorded clips (good for demos), use a camera with a public RTSP address, or run the app on a machine inside the site and put only the Supabase database in the cloud (the same `DATABASE_URL` works).
-- **Use HTTPS.** Hosts above give it by default. The login cookie is not encrypted over plain http.
-- **Never share the Supabase service key or database password in chat or in the repo.**
-- SMS, phone calls and the police step are simulated. Telegram is real once set up.
+- **Cameras must be reachable from the server.** A cloud server cannot see an `rtsp://192.168...` camera on your local network. For demos, upload recorded clips or use the laptop webcam locally.
+- **Never put the Supabase password, `SECRET_KEY` or the `.env` file in the repo or in chat.** `.env` is already ignored by git.
+- SMS, phone calls and the police step are simulated. Telegram is real once set up in Setup, Alert delivery.
+- The ARM server and Docker build were not run by the author of these files. If the first build fails, send the log (without passwords) and it will be fixed.
