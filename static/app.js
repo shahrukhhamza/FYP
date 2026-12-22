@@ -171,7 +171,7 @@ async function boot() {
   }
 }
 async function showAuth(m) {
-  ME = null; $('shell').classList.add('hide'); $('auth').classList.remove('hide');
+  ME = null; $('acctMenu').classList.add('hide'); $('shell').classList.add('hide'); $('auth').classList.remove('hide');
   $('loginBox').classList.toggle('hide', !!m.setup); $('setupBox').classList.toggle('hide', !m.setup);
   if (m.setup) { $('sr').innerHTML = ruleHtml(); return; }
   const acc = await api('/api/accounts'); const list = Array.isArray(acc) ? acc : [];

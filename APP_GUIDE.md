@@ -145,7 +145,7 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 ## Security notes (for the report)
 - Run it on a trusted network or behind HTTPS (a reverse proxy). Over plain http the cookie is not encrypted.
 - The Telegram token is stored in `data/settings.json` in plain text.
-- Accounts are local to this machine. There is no email reset: an administrator resets passwords.
+- Accounts are local to this machine. There is no email reset: an administrator resets passwords. If the administrator forgot theirs, stop the app and run `python tools/reset_password.py`.
 - Weapon detections need a human to confirm; the model is weaker on our toy gun than on public gun images.
 - Faces in snapshots and clips are blurred by default. Desk cameras are used only for attention checks.
 
