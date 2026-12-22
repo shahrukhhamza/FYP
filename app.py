@@ -683,7 +683,7 @@ def readiness(u=Depends(need("view"))):
         item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/site", "want"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
-        item("models", "AI models are loaded", os.path.isfile(f"{BASE}/weights/weapon.pt"), "The weapon model file is in the weights folder.", "", "want"),
+        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in ("yolov8n.pt", "yolov8n-pose.pt", "weapon.pt")), "The weights folder needs yolov8n.pt (people and objects), yolov8n-pose.pt (body pose) and weapon.pt.", "", "want"),
     ]
     need_left = [i for i in out if not i["ok"] and i["level"] == "need"]
     return {"items": out, "ready": not need_left, "missing": len(need_left), "done": sum(1 for i in out if i["ok"]), "total": len(out)}
