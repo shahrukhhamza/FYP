@@ -42,7 +42,7 @@ CamGuard AI is sold to control rooms, Safe City monitoring centres and hostels. 
 CamGuard is a response system, not only detection. Every alert runs this loop, and every step is timed and written to the evidence log:
 
 1. **Detected.** A camera rule fires (weapon, climbing, loitering, tamper, sleeping operator, duress...). The control room gets a red alarm bar with a repeating sound on every page.
-2. **Guard alerted, automatically, within a second.** The nearest guard on shift who covers that camera gets it on the guard phone app (photo with faces blurred, place, what to do), plus Telegram if set up (SMS simulated). The control room does not have to click anything first.
+2. **Guard alerted, automatically, within a second.** The nearest guard on shift who covers that camera gets it on the guard phone app (photo with faces blurred, place, what to do), and their own phone rings through Telegram, even when locked, if they turned that on (SMS simulated). The control room does not have to click anything first.
 3. **No answer? Next guard.** If the guard does not press "On my way" within the limit (threat 30 s, suspicious 60 s, camera 120 s; set per playbook), the next guard is sent. If nobody answers, the supervisor and control room are told.
 4. **On the way, on scene.** The guard presses "On my way" then "I'm there". Late arrival is flagged. The control room can also mark these if the guard reported by radio.
 5. **Verdict: real or normal.** The guard on scene (or an operator from the video) says what it was. *Normal* needs a reason (resident, visitor, animal or shadow, drill, camera glitch, other) and the guard stands down. *Real* starts the backup plan at once (supervisor and the playbook list), opens a case, and offers "Alert the police".
@@ -51,6 +51,14 @@ CamGuard is a response system, not only detection. Every alert runs this loop, a
 The **Response** page shows how fast guards were sent, answered and arrived, the share within the limit, real vs normal, the reasons for false alarms, and each guard's record. The **Simulator** has a "Response drill" that raises a test alert on a real camera so you can time the whole loop with a real guard.
 
 Guard accounts: create an account with the role **Security guard (phone app)**, then put that username in the guard's profile (Setup, Guards). Guards sign in at `/staff` and see only the alerts sent to them.
+
+## Ring a guard's phone when it is locked
+
+1. The administrator opens @BotFather in Telegram, creates a bot, and pastes its token in Setup, Site, Telegram. The group chat id is optional.
+2. Each guard opens the guard page on their phone, taps Me, then Turn on, and presses Start in Telegram. The link is for one guard and works once, for 15 minutes.
+3. Tap Test it, then lock the phone. It should ring in 10 seconds. Turn off battery saving for Telegram if it does not.
+
+When a guard is sent, the alert arrives with a face-blurred photo and an "On my way" button. A reminder repeats every 8 seconds until they press it, another guard is sent, or the alert ends. "I'm there" is the next button. If the control room marks the alert normal, the guard gets a stand-down message. Only the guard who was sent can use the buttons.
 
 ## Screens
 Full-width layout: a slim left rail on desktop, a bottom bar on phones, light and dark themes. Colours always mean the same thing: red is confirmed, amber is likely, blue is possible.
@@ -81,7 +89,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 
 ## Files
 - `app.py`: the FastAPI server, camera threads, incidents, cases, playbooks and all routes.
-- `camguard/`: `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `simulator.py` (benchmark).
+- `camguard/`: `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `telegram.py` (rings guards' phones), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `simulator.py` (benchmark).
 - `static/`: `index.html`, `app.css`, `app.js` (core, Command Center, incident), `pages.js` (all other screens), `staff.html`, `owner.html`. No build step.
 - `samples/cam1.mp4`, `samples/cam2.mp4`: test clips used by the simulator.
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
@@ -97,7 +105,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 7. Open Response for the times, and run the Simulator benchmark and a Response drill.
 
 ## Limits to say honestly
-- SMS, phone calls and the police step are simulated. Telegram is real when a bot token and chat id are set.
+- SMS, phone calls and the police step are simulated. Telegram is real once a bot token is set. It needs internet on the CamGuard computer and on the guard's phone; without internet only the open guard page rings.
 - Staff Watch and the activity rules were tested on synthetic clips. They need real footage from a monitoring room and a hostel gate to tune the limits.
 - Eye closure uses Haar cascades, which fail with glasses, poor light or a side view; the system then falls back to head-down and away checks.
 

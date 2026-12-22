@@ -179,7 +179,7 @@ function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('sh
 let ME = null, T = null, timer = null, heard = new Set(JSON.parse(sessionStorage.cg_heard || '[]')), beepT = null, audio = null, sig = '';
 let TAB = (location.hash.slice(1) || 'now'), CAMF = 'mine', HISF = 'all', REP = { kind: '', photo: null, url: '' };
 const TABS = [['now', 'Now'], ['cams', 'Cameras'], ['report', 'Report'], ['history', 'History'], ['me', 'Me']];
-addEventListener('hashchange', () => { TAB = location.hash.slice(1) || 'now'; render(true); });
+addEventListener('hashchange', () => { TAB = location.hash.slice(1) || 'now'; render(true); if (TAB === 'me') loadPhone(); });
 
 function beep(n = 3) {
   try {
@@ -198,6 +198,7 @@ async function boot() {
     return;
   }
   load(); clearInterval(timer); timer = setInterval(load, 2000);
+  loadPhone(); setInterval(() => { if (TAB === 'me' || PLINK) loadPhone(); }, 3000);
   setInterval(() => document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = mmss(Date.now() / 1000 - +e.dataset.since); }), 1000);
 }
 async function login() { const r = await fetch('/api/login', { method: 'POST', body: fd({ username: $('u').value, password: $('p').value }) }); if (!r.ok) { $('e').textContent = (await r.json()).error; return; } boot(); }
@@ -391,15 +392,27 @@ PAGE.history = () => {
 
 /* ---------- Me ---------- */
 function kv(ic, k, v) { return `<div class="grow gkv"><span class="ic">${svg(ic)}</span><div class="tx"><b>${esc(k)}</b></div><span class="v">${v}</span></div>`; }
+let PHONE = null, PLINK = '';
+async function loadPhone() { try { const r = await fetch('/api/my/phone'); if (!r.ok) return; const was = PHONE && PHONE.linked; PHONE = await r.json(); if (PHONE.linked && !was) PLINK = ''; if (TAB === 'me') render(); } catch (e) { /* offline */ } }
+async function linkPhone() { const r = await fetch('/api/my/phone', { method: 'POST' }); const j = await r.json().catch(() => ({})); if (!j.link) return toast(j.error || 'Could not make a link'); PLINK = j.link; render(true); }
+async function unlinkPhone() { await fetch('/api/my/phone', { method: 'POST', body: fd({ off: 1 }) }); toast('This phone will not ring any more'); loadPhone(); }
+async function testPhone() { const r = await fetch('/api/my/phone/test', { method: 'POST' }); const j = await r.json().catch(() => ({})); toast(j.error || 'Lock your phone now. It rings in 10 seconds.'); }
+function phoneCard() {
+  const p = PHONE; if (!p || !p.guard) return '';
+  const say = p.linked ? 'On. Alerts ring through Telegram and repeat until you press On my way.' : !p.ready ? 'Off. Ask the administrator to connect Telegram in Setup.' : PLINK ? 'Open the link on this phone and press Start in Telegram. It works for 15 minutes.' : 'Off. You only hear alerts while this page is open.';
+  const btn = p.linked ? `<div class="gtwo" style="grid-template-columns:1fr 1fr"><button class="gbig ghost" style="height:52px;font-size:15px" onclick="testPhone()">Test it</button><button class="gbig ghost" style="height:52px;font-size:15px" onclick="unlinkPhone()">Turn off</button></div>` : !p.ready ? '' : PLINK ? `<a class="gbig" style="height:52px;font-size:15px" href="${esc(PLINK)}" target="_blank" rel="noopener">Open Telegram</a>` : `<button class="gbig" style="height:52px;font-size:15px" onclick="linkPhone()">Turn on</button>`;
+  return `<div class="gcard gpad" style="display:flex;flex-direction:column;gap:10px"><div><b style="font-size:15px">Ring when my phone is locked</b><div class="small muted">${say}</div></div>${btn}</div>`;
+}
 PAGE.me = () => {
   const g = T.guard || {}, tel = (T.duty_phone || '').replace(/\s/g, '');
   const html = `<div class="gmain narrow" style="padding-top:18px"><div class="gme"><span class="gav">${esc(initials(T.me))}</span><b>${esc(T.me)}</b><small>${esc(g.title || 'Security guard')} · ${esc(T.site)}</small></div>
     ${T.guard ? `<div class="gcard gpad" style="display:flex;flex-direction:column;gap:10px"><div><b style="font-size:15px">My status</b><div class="small muted">${status() === 'On shift' ? 'You get alerts first.' : status() === 'On break' ? 'You get alerts only if nobody else is free.' : 'You get no alerts.'}${g.shift ? ' Shift ' + esc(g.shift) + '.' : ''}</div></div>${seg()}</div>` : ''}
+    ${phoneCard()}
     <div class="gcard gpad">${kv('pin', 'My area', esc(g.zone || 'Not set'))}${kv('cams', 'My cameras', esc((g.cams || []).join(', ') || 'None'))}${kv('radio', 'Radio', esc(g.radio || 'Not set'))}${kv('clock', 'Shift', esc(g.shift || 'Not set'))}</div>
     <div class="gcard gpad">${kv('phone', 'Control room', tel ? `<a href="tel:${esc(tel)}">${esc(T.duty_phone)}</a>` : 'Not set')}${kv('walk', 'Backup guard', esc(T.backup || 'None on duty'))}${kv(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', 'Light or dark', `<button class="gchip" onclick="theme()">${document.documentElement.dataset.theme === 'dark' ? 'Dark' : 'Light'}</button>`)}</div>
     ${T.role !== 'guard' ? `<a class="gbig ghost" href="${FULL}">${svg('swap')}Open the full app</a>` : ''}
     <button class="gbig ghost" style="color:var(--bad)" onclick="logout()">${svg('out')}Sign out</button></div>`;
-  return { html, key: JSON.stringify([g, status(), T.backup, document.documentElement.dataset.theme]) };
+  return { html, key: JSON.stringify([g, status(), T.backup, PHONE, PLINK, document.documentElement.dataset.theme]) };
 };
 
 /* ---------- actions ---------- */

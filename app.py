@@ -18,6 +18,7 @@ from camguard.weapon import WeaponPlugin
 from camguard.auth import Auth, ROLES, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
+from camguard.telegram import API as TG_API, GuardBot
 from camguard.fight import FightModel, FightWatch
 from camguard import store
 from camguard import playbook as pbmod, escalation as escmod, cases as casemod, simulator, vision, response as resp
@@ -504,9 +505,9 @@ def send_telegram(inc, who, to=None):
     text = (f"CamGuard AI ALERT ({s['site']})\n{inc['title']}\nLevel: {inc['level']}\nWhy: {inc['detail']}\n"
             f"{'For: ' + to + chr(10) if to else ''}Confirmed by: {who}\nTime: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(inc['t']))}")
     try:
-        url = f"https://api.telegram.org/bot{s['token']}"
+        url = f"{TG_API}/bot{s['token']}"
         snap = inc.get("snap")
-        if snap and os.path.exists(snap.replace(".jpg", "_b.jpg")): snap = snap.replace(".jpg", "_b.jpg")
+        if snap: snap = snap.replace(".jpg", "_b.jpg")                                    # only the copy with blurred faces leaves the site
         if snap and os.path.exists(snap):
             r = httpx.post(url + "/sendPhoto", data={"chat_id": s["chat"], "caption": text}, files={"photo": open(snap, "rb")}, timeout=20)
         else:
@@ -702,7 +703,7 @@ def readiness(u=Depends(need("view"))):
         item("guards", f"{len(gs)} guard{'' if len(gs) == 1 else 's'} added", gs, "Guards are who the system dispatches.", "#setup/people"),
         item("cover", "Every camera is covered by a guard", cl and (s.get("mode") == "solo" and gs or all(any(c.name in (g.get('cams') or []) for g in gs) for c in scene)), "Alerts go only to guards who cover the camera.", "#setup/people"),
         item("phones", "Every guard can sign in on a phone", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
-        item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/site", "want"),
+        item("tg", "Guards' phones ring when locked", bool(s.get("token") and gs and all(bot.linked(g.get("id")) for g in gs if g.get("username"))), "Connect Telegram here, then each guard links their phone on the guard page, under Me.", "#setup/site", "want"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
         item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in ("yolov8n.pt", "yolov8n-pose.pt", "weapon.pt", "fight.pt")), "The weights folder needs yolov8n.pt (people and objects), yolov8n-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
@@ -843,7 +844,7 @@ def state_for(u):
     s = settings()
     return {"cams": [cam_json(c) for c in cams.values()], "events": list(events)[:60],
             "incidents": [inc_public(i) for i in inc[:200]],
-            "telegram": bool(s["token"] and s["chat"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
+            "telegram": bool(s["token"] and s["chat"]), "telegram_bot": bool(s["token"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
             "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""), "mode": s["mode"],
             "map": {"v": s.get("map_v") if os.path.isfile(MAP_PATH) else None, "ratio": s.get("map_ratio", 0.6), "pins": s.get("map_pins", {})},
             "models": {"pose": "yolov8n-pose" if not vision.MODEL_ERR.get("yolov8n-pose.pt") else "unavailable: " + vision.MODEL_ERR["yolov8n-pose.pt"]},
@@ -964,12 +965,35 @@ def assigned_to(u, inc):
     return bool((mg and mg.get("id") == g.get("id")) or (g.get("username") and g["username"].lower() == u["username"].lower()))
 
 
+TG_PATH = f"{DATA}/telegram_guards.json"
+
+
+def tg_press(gid, iid, stage):
+    """A guard pressed a button in Telegram. Same rules as the guard page: only the guard who was sent, only while it is open."""
+    inc = verifier.incidents.get(iid); g = next((x for x in guards() if str(x.get("id")) == str(gid)), None)
+    r = (inc or {}).get("response")
+    if not g or not r or not resp.active(inc): return "This alert is over."
+    if str((r.get("guard") or {}).get("id")) != str(gid): return "Another guard was sent instead."
+    return "OK. Noted." if do_stage(inc, stage, g["name"], g.get("username") or g["name"]) else "Already noted."
+
+
+bot = GuardBot(lambda: settings()["token"], lambda: jload(TG_PATH, {}), lambda d: jsave(TG_PATH, d), tg_press)
+threading.Thread(target=bot.run, daemon=True).start()
+
+
 def tell_guard(inc, guard, text):
     """Phone app shows it at once (it polls). Telegram goes out for real when set up; SMS stays simulated."""
     r = inc["response"]; s = settings()
     inc.setdefault("escalation", []).append({"t": time.time(), "text": f"{guard['name']} via phone app: delivered"})
     inc["escalation"].append({"t": time.time(), "text": f"{guard['name']} via sms: delivered (simulated)"})
     vault.add("dispatch", {"incident": inc["id"], "to": guard["name"], "text": text[:200]})
+    if s["token"] and bot.linked(guard.get("id")):
+        def ring():
+            snap = str(inc.get("snap") or "").replace(".jpg", "_b.jpg")                     # only the copy with blurred faces leaves the site
+            waiting = lambda: resp.active(inc) and r["stage"] == "dispatched" and (r.get("guard") or {}).get("id") == guard.get("id")
+            res = bot.ring(guard["id"], inc["id"], text, snap, waiting)
+            inc["escalation"].append({"t": time.time(), "text": f"{guard['name']}'s phone (Telegram): {'ringing' if res == 'sent' else res}"}); save_incidents()
+        threading.Thread(target=ring, daemon=True).start()
     if s["token"] and s["chat"]:
         def go():
             res = send_telegram({**inc, "detail": text}, "CamGuard (automatic)", guard["name"])
@@ -986,7 +1010,9 @@ def send_guard(inc, guard, by="CamGuard (automatic)"):
 
 def stand_down(inc):
     g = (inc.get("response") or {}).get("guard")
-    if g: inc.setdefault("escalation", []).append({"t": time.time(), "text": f"{g['name']} via phone app: stand down, normal activity"}); save_incidents()
+    if g:
+        inc.setdefault("escalation", []).append({"t": time.time(), "text": f"{g['name']} via phone app: stand down, normal activity"}); save_incidents()
+        threading.Thread(target=bot.tell, args=(g.get("id"), f"Stand down: {inc['title']} was normal activity."), daemon=True).start()
 
 
 def start_response(inc, skip=()):
@@ -1059,13 +1085,42 @@ def dispatch_guard(iid: int, guard: str = Form(""), u=Depends(need("dispatch")))
 def response_stage(iid: int, stage: str = Form(""), u=Depends(need_any("dispatch", "respond"))):
     inc = resp_inc(iid, u); r = inc["response"]
     if stage not in ("acknowledged", "on_scene"): return JSONResponse({"error": "Unknown step"}, 400)
-    if not resp.advance(r, stage, who(u)): return {"ok": True, "result": "already done"}
-    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"{who(u)}: {'on the way' if stage == 'acknowledged' else 'on scene'}"})
+    return {"ok": True} if do_stage(inc, stage, who(u), u["username"]) else {"ok": True, "result": "already done"}
+
+
+def do_stage(inc, stage, name, username):
+    iid = inc["id"]
+    if not resp.advance(inc["response"], stage, name): return False
+    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"{name}: {'on the way' if stage == 'acknowledged' else 'on scene'}"})
     if stage == "acknowledged":
         hub = HUBS.get(iid)
-        if hub: hub.acked[iid] = who(u)
-    vault.add("response", {"incident": iid, "stage": stage, "by": u["username"]}); save_incidents()
-    event(inc.get("cam_name", ""), f"{who(u)} {'is on the way' if stage == 'acknowledged' else 'is on scene'}: {inc['title']}", "info", "response")
+        if hub: hub.acked[iid] = name
+    vault.add("response", {"incident": iid, "stage": stage, "by": username}); save_incidents()
+    event(inc.get("cam_name", ""), f"{name} {'is on the way' if stage == 'acknowledged' else 'is on scene'}: {inc['title']}", "info", "response")
+    return True
+
+
+@app.get("/api/my/phone")
+def my_phone(u=Depends(need("respond"))):
+    g = my_guard(u)
+    return {"guard": bool(g), "ready": bool(settings()["token"]), "linked": bool(g and bot.linked(g["id"]))}
+
+
+@app.post("/api/my/phone")
+def my_phone_link(off: str = Form(""), u=Depends(need("respond"))):
+    g = my_guard(u)
+    if not g: return JSONResponse({"error": "Your account has no guard profile. Ask the administrator."}, 400)
+    if off: bot.unlink(g["id"]); vault.add("phone", {"guard": g["name"], "linked": False}); return {"ok": True}
+    if not settings()["token"]: return JSONResponse({"error": "The administrator has not connected Telegram yet."}, 400)
+    try: return {"ok": True, "link": bot.link(g["id"])}
+    except Exception as e: return JSONResponse({"error": f"Telegram did not answer: {bot.plain(e)}"}, 502)
+
+
+@app.post("/api/my/phone/test")
+def my_phone_test(u=Depends(need("respond"))):
+    g = my_guard(u)
+    if not g or not bot.linked(g["id"]): return JSONResponse({"error": "Link this phone first"}, 400)
+    threading.Thread(target=lambda: (time.sleep(10), bot.tell(g["id"], "TEST: this is how a CamGuard alert rings.")), daemon=True).start()
     return {"ok": True}
 
 
@@ -1480,12 +1535,16 @@ def sim_fault(cid: str, kind: str = Form("offline"), u=Depends(need("settings"))
 
 # ---------- settings ----------
 @app.post("/api/telegram")
-def set_tg(token: str = Form(""), chat: str = Form(""), u=Depends(need("settings"))):
-    s = settings(); s.update(token=token.strip(), chat=chat.strip()); jsave(SET_PATH, s); return {"ok": True}
+def set_tg(token: str = Form(""), chat: str = Form(""), off: str = Form(""), u=Depends(need("settings"))):
+    s = settings(); s.update(token="" if off else token.strip() or s["token"], chat="" if off else chat.strip() or s["chat"]); jsave(SET_PATH, s); return {"ok": True}
 
 
 @app.post("/api/telegram/test")
 def test_tg(u=Depends(need("settings"))):
+    s = settings()
+    if s["token"] and not s["chat"]:
+        try: return {"result": f"The bot @{bot.username()} works. Now each guard turns on their phone under Me."}
+        except Exception as e: return {"result": f"The bot did not answer: {bot.plain(e)}"}
     return {"result": send_telegram({"title": "TEST message", "level": "-", "detail": "setup check", "t": time.time()}, "setup")}
 
 
