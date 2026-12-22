@@ -251,8 +251,15 @@ class Cam:
     def run(self):
         cap = self.open(); fps = (cap.get(cv2.CAP_PROP_FPS) or 12) if self.is_file else 12
         if not fps or fps > 60: fps = 12
-        nxt = 0.0
+        nxt = 0.0; due = time.time()
         while not self.stop:
+            if self.is_file:                           # a recording plays at true speed: wait when early, skip frames when late
+                due += 1.0 / fps; late = time.time() - due
+                if late < 0: time.sleep(-late)
+                for _ in range(min(int(max(late, 0) * fps), int(fps))):
+                    if not cap.grab(): break
+                    due += 1.0 / fps
+                if late > 2: due = time.time()
             ok, fr = cap.read()
             now = time.time()
             self.health(now)
@@ -269,8 +276,7 @@ class Cam:
                 time.sleep(0.2); continue
             if fr.shape[1] > 960: fr = cv2.resize(fr, (960, int(960 * fr.shape[0] / fr.shape[1])))
             self.last_ok = now; self.offline_open = False
-            if self.is_file: time.sleep(1.0 / fps)
-            else: self.time_check(cap, now)
+            if not self.is_file: self.time_check(cap, now)
             self.raw = fr
             if now < nxt: continue
             nxt = max(nxt + 1.0 / ANALYSE_FPS, now - 1.0 / ANALYSE_FPS)      # keeps the average rate even when frames arrive unevenly
@@ -1282,7 +1288,7 @@ def demo(on: str = Form("1"), u=Depends(need("dispatch"))):
 def accuracy(u=Depends(need("view"))):
     """Test results saved when the fight model was trained. Shown as they are, or as missing."""
     m = jload(f"{BASE}/training/results/metrics.json", None)
-    return {"fight": m, "loaded": fight_model.net is not None}
+    return {"fight": m, "app": jload(f"{BASE}/training/results/app_check.json", None), "loaded": fight_model.net is not None}
 
 
 @app.post("/api/incident/{iid}/{action}")

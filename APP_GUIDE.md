@@ -82,7 +82,7 @@ Full-width layout: a slim left rail on desktop, a bottom bar on phones, light an
 ## What the system detects
 - Camera tampering and fake video (from before): blackout, covered or sprayed lens, blur, moved camera, glare, frozen picture, looped video, clock drift over 10 s, and camera offline.
 - Threats (from before): weapon (YOLOv8 `weights/weapon.pt`) plus hands raised (pose). Two signals together raise the level.
-- Suspicious activity (new): person in a restricted zone, person in an after-hours zone, loitering, tailgating at an entry, climbing over a wall-top line, fight (fast close movement between two people), unattended bag.
+- Suspicious activity (new): person in a restricted zone, person in an after-hours zone, loitering, tailgating at an entry, climbing over a wall-top line, fight (a trained video model, see Fight model below), unattended bag.
 - Staff Watch (new): from a desk camera, the operator is away from the desk, on the phone (YOLO "cell phone"), asleep or head down, eyes closed (only trusted after open eyes were seen in the last 5 minutes), or not facing the screens. A state must hold for 2 seconds before it counts.
 
 Every alert goes through the same verification (possible, likely, confirmed) and the same response loop. Guards are sent automatically, but nothing goes to the police or outside the site without a person saying it is real. Repeated camera, offline and staff alerts are merged into the waiting one ("Seen again") instead of piling up.
@@ -95,7 +95,32 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
 - Data (created on first run, not shared): `data/users.db`, `data/secret.key`, `data/settings.json`, `data/cameras.json`, `data/guards.json`, `data/incidents.json`, `data/cases.json`, `data/playbooks.json`, `data/staffwatch.json`, `data/health.json`, `data/vault.jsonl`, `data/snaps/`, `data/clips/`.
 
+## Fight model
+
+`weights/fight.pt` is an S3D video network, pretrained on Kinetics-400 and trained by us in Google Colab (`training/CamGuard_train_fight.ipynb`). It looks at two seconds of movement, about once a second, while two or more people are in view. Two of the last three looks must agree before an alert. A person always checks. If the file is missing, an older arm-movement rule runs instead.
+
+Trained on 1,575 clips. Tested on 378 clips it never saw. Clips from the same source video are never in both groups.
+
+| Test | Clips | Right | Fights found | False alarms |
+|---|---|---|---|---|
+| CCTV, full video | 76 | 86.8% | 29 of 38 | 1 of 38 |
+| CCTV, as the app watches (5 pictures a second) | 76 | 81.6% | 28 of 38 | 4 of 38 |
+| Phone and web videos | 302 | 96.7% | 144 of 151 | 3 of 151 |
+
+Each number is for one short clip, not for a full day of video, and the CCTV test is small. On the same CCTV clips the older rule found 0 of 38 fights.
+
+Data to cite in the report:
+- Real Life Violence Situations: Soliman et al., "Violence Recognition from Videos using Deep Learning Techniques", 2019.
+- Surveillance camera fights: Aktı, Tataroğlu and Ekenel, "Vision-based Fight Detection from Surveillance Cameras", 2019.
+
+The video clips belong to their owners, so check each dataset's terms before any commercial use. YOLOv8 is AGPL-3.0; a closed commercial product needs an Ultralytics licence.
+
+To repeat the app test: `python training/test_fight.py --surv <folder of the CCTV clips> --split training/results/split.json`
+
 ## How to demo
+
+Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a camera and the real model has to catch it. The clip was not used in training, but it is from the test group, so call it a demonstration and not extra proof.
+
 1. Start the app, create the administrator, set Setup, Site to Hostel or Control room.
 2. Add guards in Setup, Guards, and a guard account for one of them (role Security guard). Open `/staff` on a phone and sign in as that guard.
 3. Add a scene camera (webcam or a clip) and a desk camera (your laptop webcam, role "Desk", with an operator name).
@@ -107,6 +132,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 ## Limits to say honestly
 - SMS, phone calls and the police step are simulated. Telegram is real once a bot token is set. It needs internet on the CamGuard computer and on the guard's phone; without internet only the open guard page rings.
 - Staff Watch and the activity rules were tested on synthetic clips. They need real footage from a monitoring room and a hostel gate to tune the limits.
+- The fight model missed about 1 in 4 CCTV fights in testing. It has not been tested on our own site's cameras.
 - Eye closure uses Haar cascades, which fail with glasses, poor light or a side view; the system then falls back to head-down and away checks.
 
 ## Security notes (for the report)

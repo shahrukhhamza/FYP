@@ -29,6 +29,15 @@ ACTIONS = {"threat": ["Do not approach alone; wait for a second guard", "Lock th
            "camera": ["Check lens, cable and power", "Clean or re-aim the camera", "Confirm the picture is back on screen"],
            "staff": ["Go to the desk", "Wake or replace the operator", "Write it in the shift log"]}
 
+# some suspicious activity needs its own advice: nobody should walk up to a fight and ask for ID
+BY_RULE = {"fight": {"brief": "Possible fight. Do not step in between them. Keep distance, call out loudly and wait for a second guard.",
+                     "sla": {"ack": 30, "scene": 120},
+                     "actions": ["Do not step in alone; wait for a second guard", "Move other people away", "Call an ambulance (1122) if anyone is hurt",
+                                 "Call the police (15) if it does not stop"]},
+           "unattended": {"brief": "A bag was left alone. Do not touch or move it. Keep people away and look for the owner.",
+                          "sla": {"ack": 60, "scene": 180},
+                          "actions": ["Do not touch or move the bag", "Keep people away from it", "Look for the owner", "Call the police (15) if no owner is found"]}}
+
 REAL_ACTIONS = ["Person stopped and handed over", "Person sent away", "Police called", "Area secured", "Camera fixed",
                 "Operator replaced", "Other"]
 FALSE_REASONS = ["Resident or staff member", "Visitor with permission", "Animal, shadow or light", "Test or drill",
@@ -39,9 +48,12 @@ def klass(kind): return CLASS.get(kind, "suspicious")
 
 
 def new(inc, now=None, sla=None, actions=None):
-    now = now or time.time(); k = klass(inc["kind"])
-    return {"stage": "detected", "t": {"detected": inc.get("t", now)}, "class": k, "sla": dict(sla or SLA[k]),
-            "brief": BRIEF[k], "guard": None, "tried": [], "checklist": [{"text": a, "done": False} for a in (actions or ACTIONS[k])],
+    now = now or time.time(); k = klass(inc["kind"]); own = BY_RULE.get(inc.get("rule"), {}); sla = sla or SLA[k]
+    if own:
+        sla = {n: min(sla[n], own["sla"][n]) for n in own["sla"]}                    # a shorter limit set by the site stays
+        if not actions or list(actions) == ACTIONS[k]: actions = own["actions"]      # steps the site wrote itself stay
+    return {"stage": "detected", "t": {"detected": inc.get("t", now)}, "class": k, "sla": dict(sla),
+            "brief": own.get("brief") or BRIEF[k], "guard": None, "tried": [], "checklist": [{"text": a, "done": False} for a in (actions or ACTIONS[k])],
             "verdict": None, "closed": None, "overdue": None, "log": []}
 
 

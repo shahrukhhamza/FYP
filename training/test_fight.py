@@ -40,8 +40,11 @@ y = np.array(y); new = np.array(new)
 def show(name, h):
     h = np.array(h); tp, fp = int((h & (y == 1)).sum()), int((h & (y == 0)).sum()); p, n = int(y.sum()), int((y == 0).sum())
     print(f"{name}: accuracy {(tp + n - fp) / len(y):.1%}, fights found {tp}/{p}, false alarms {fp}/{n}")
+    return {"clips": len(y), "accuracy": round((tp + n - fp) / len(y), 4), "tp": tp, "fn": p - tp, "fp": fp, "tn": n - fp}
 
 
-show(f"fight model at {model.level}", new >= model.level)
+res = show(f"fight model at {model.level}", new >= model.level)
+if a.part == "test" and not a.weights:                                            # the app shows this next to the training results
+    json.dump(res, open(os.path.join(os.path.dirname(os.path.abspath(a.split)), "app_check.json"), "w"), indent=1)
 if old: show("old arm-movement rule", old)
 print(f"{np.mean(took):.2f} s per window on {model.dev}")
