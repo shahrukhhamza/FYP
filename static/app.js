@@ -348,11 +348,17 @@ function readyNav() { if (!isAdmin()) return null; if (Date.now() - readyNavT > 
 function sbItem(href, icon, label, on, badge, hot) {
   return `<a href="${href}" aria-label="${label}${badge ? `, ${badge}` : ''}" class="sbi${on ? ' on' : ''}"${on ? ' aria-current="page"' : ''}>${ic(icon)}<span class="l">${label}</span>${badge ? `<span class="cnt${hot ? ' hot' : ''}">${badge}</span>` : ''}</a>`;
 }
+/* While a finger or the mouse button is down, the page is not re-drawn. A live update in that moment would replace the
+   button under the finger and the press would be lost. The waiting update is drawn right after the press. */
+let HELD = false, WAITING = null;
+const held = (redraw) => { if (HELD) WAITING = redraw; return HELD; };
+addEventListener('pointerdown', () => { HELD = true; }, true);
+['pointerup', 'pointercancel', 'blur'].forEach((e) => addEventListener(e, () => setTimeout(() => { HELD = false; const f = WAITING; WAITING = null; if (f) f(); }), true));
 /* write only when the text really changed (innerHTML never reads back exactly as written). Re-drawing on every update
    swapped the button between mouse down and mouse up, and that click was lost. */
 function setHtml(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 function nav() {
-  if (!ME) return;
+  if (!ME || held(redraw)) return;
   const n = consoleList().length, app = curApp(), key = '#' + parts().join('/'), k = app ? app.k : parts()[0] === 'home' ? 'home' : '';
   const A = Object.fromEntries(appsList().map((a) => [a.k, a]));
   const it = (ak, label) => A[ak] ? sbItem(A[ak].go, A[ak].i, label || A[ak].n, k === ak, A[ak].badge, ak === 'console') : '';
@@ -394,7 +400,9 @@ async function route() {
   nav(); render();
 }
 addEventListener('hashchange', route);
+function redraw() { nav(); render(); }
 function render() {
+  if (held(redraw)) return;
   const p = parts();
   const fn = PAGES[p[0]] || PAGES.live;
   const html = S ? fn(p[1], p[2]) : '<div class="skeleton" style="height:44px;width:320px"></div>';

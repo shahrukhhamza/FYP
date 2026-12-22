@@ -275,8 +275,14 @@ function hdr(title, sub) {
     ${T.guard ? `<button class="gpill ${stCls()}" onclick="location.hash='me'">${status() === 'On shift' ? 'On duty' : esc(status())}</button>` : ''}</div>`;
 }
 
+/* While a finger or the mouse button is down, the page is not re-drawn. A live update in that moment would replace the
+   button under the finger and the press would be lost. The waiting update is drawn right after the press. */
+let HELD = false, WAITING = null;
+const held = (redraw) => { if (HELD) WAITING = redraw; return HELD; };
+addEventListener('pointerdown', () => { HELD = true; }, true);
+['pointerup', 'pointercancel', 'blur'].forEach((e) => addEventListener(e, () => setTimeout(() => { HELD = false; const f = WAITING; WAITING = null; if (f) f(); }), true));
 function render(force) {
-  if (!T) return;
+  if (!T || (!force && held(render))) return;
   if ($('sheet').innerHTML || document.querySelector('#sos[data-busy]')) return;
   const page = (PAGE[TAB] || PAGE.now)();
   // re-draw only when something the guard can see changed, so typing, scrolling and live pictures are not disturbed
