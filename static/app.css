@@ -676,3 +676,4 @@ body{font-feature-settings:"cv11","ss01"}
 .dmed .rp{background:#B8322B} .btn.bad.small,[data-theme=dark] .btn.bad.small,.dch .btn.bad{background:#C5332C;color:#fff}
 @media (max-width:820px){ .dch .btn small{display:none} .page .card{min-width:0} .page .tblw,.page .tbl-wrap{max-width:100%;overflow-x:auto} }
 .pbell,.palert{flex:none} .pti{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kpi .kv b{white-space:nowrap;flex:none} .kpi .kv .spark{flex:0 1 auto;min-width:0;max-width:calc(100% - 78px)}
