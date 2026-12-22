@@ -15,7 +15,7 @@ from camguard.authenticity import AuthenticityMonitor
 from camguard.verify import Verifier, order_incidents
 from camguard.vault import Vault, verify_files, expired_ids
 from camguard.weapon import WeaponPlugin
-from camguard.auth import Auth, ROLES, password_problems
+from camguard.auth import Auth, ROLES, SESSION_HOURS, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
 from camguard import upkeep
@@ -29,6 +29,43 @@ DATA = os.environ.get("DATA_DIR") or f"{BASE}/data"; UP = f"{DATA}/uploads"; SNA
 for d in (UP, SNAP, CLIPS): os.makedirs(d, exist_ok=True)
 SET_PATH = f"{DATA}/settings.json"
 app = FastAPI(title="CamGuard AI")
+
+
+@app.middleware("http")
+async def guard_rails(request: Request, call_next):
+    """Every request: refuse changes sent by another website, keep a busy session alive, add the basic safety headers."""
+    if request.method in ("POST", "DELETE", "PUT"):
+        o = request.headers.get("origin"); hosts = (request.headers.get("host"), request.headers.get("x-forwarded-host"))
+        if o and o != "null" and o.split("://")[-1] not in hosts: return JSONResponse({"error": "This request came from another website"}, 403)
+    try: r = await call_next(request)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return JSONResponse({"error": "Something went wrong inside CamGuard. Try again."}, 500)
+    r.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "same-origin"})
+    u = getattr(request.state, "user", None)
+    if u and u["expires"] - time.time() < (SESSION_HOURS - 1) * 3600 and "set-cookie" not in r.headers:      # renewed about once an hour: a night shift is not signed out
+        start_session(r, u, request)
+    return r
+
+
+async def jbody(request):
+    try: j = await request.json()
+    except Exception: j = None
+    if not isinstance(j, dict): raise HTTPException(400, "That request could not be read")
+    return j
+
+
+@app.exception_handler(HTTPException)
+async def plain_error(request, e): return JSONResponse({"error": e.detail, "detail": e.detail}, e.status_code)
+
+
+@app.exception_handler(ValueError)
+@app.exception_handler(TypeError)
+@app.exception_handler(AttributeError)
+async def bad_value(request, e):
+    import traceback; traceback.print_exception(e)
+    return JSONResponse({"error": "One of the values is not valid"}, 400)
+
 app.mount("/static", StaticFiles(directory=f"{BASE}/static"), name="static")
 store.init()
 vault = Vault(f"{DATA}/vault.jsonl")
@@ -84,13 +121,15 @@ def jload(path, default):
     except Exception: return default
 
 
-def jsave(path, obj):
+def jsave(path, obj, indent=1):
     k = _key(path)
     if k:
         with io_lock: store.kv_set(k, obj)
         return
     with io_lock:
-        tmp = path + ".tmp"; json.dump(obj, open(tmp, "w"), indent=1); os.replace(tmp, path)
+        tmp = path + ".tmp"; text = json.dumps(obj, indent=indent)
+        with open(tmp, "w") as f: f.write(text); f.flush(); os.fsync(f.fileno())           # on disk before it replaces the old file: a power cut cannot leave half a file
+        os.replace(tmp, path)
 
 
 def need(perm):
@@ -98,6 +137,7 @@ def need(perm):
     def dep(request: Request):
         u = auth.user_from_token(request.cookies.get("cg_session", ""))
         if not u: raise HTTPException(401, "Please sign in")
+        request.state.user = u
         if perm and perm not in ROLES[u["role"]]["perms"]: raise HTTPException(403, "Your role is not allowed to do this")
         return u
     return dep
@@ -110,6 +150,7 @@ def need_any(*perms):
     def dep(request: Request):
         u = auth.user_from_token(request.cookies.get("cg_session", ""))
         if not u: raise HTTPException(401, "Please sign in")
+        request.state.user = u
         if not any(p in ROLES[u["role"]]["perms"] for p in perms): raise HTTPException(403, "Your role is not allowed to do this")
         return u
     return dep
@@ -157,7 +198,7 @@ def save_incidents(): _inc_dirty.set()
 def _inc_writer():
     while True:
         _inc_dirty.wait(); time.sleep(0.5); _inc_dirty.clear()
-        try: jsave(INC_PATH, list(verifier.incidents.values()))
+        try: jsave(INC_PATH, list(verifier.incidents.values()), indent=None)
         except Exception: pass
 
 
@@ -276,7 +317,8 @@ class Cam:
                     cap.release(); time.sleep(2); cap = self.open()
                 time.sleep(0.2); continue
             if fr.shape[1] > 960: fr = cv2.resize(fr, (960, int(960 * fr.shape[0] / fr.shape[1])))
-            self.last_ok = now; self.offline_open = False
+            self.last_ok = now
+            if self.offline_open: self.offline_open = False; camera_back(self)
             if not self.is_file: self.time_check(cap, now)
             self.raw = fr
             if now < nxt: continue
@@ -456,9 +498,11 @@ class Cam:
     def raise_incident(self, inc, frame):
         inc["cam_name"] = self.name; inc["title"] = inc["title"].replace(self.id, self.name)
         if self.demo: inc["drill"] = True                    # labelled as a drill everywhere, never counted as a real event
-        if inc["kind"] in ("camera_tamper", "video_fake", "camera_offline", "staff"):
-            same = next((i for i in list(verifier.incidents.values()) if i is not inc and i["status"] == "pending_confirm"
-                         and i["title"] == inc["title"]), None)
+        if inc["kind"] in ("camera_tamper", "video_fake", "camera_offline", "staff", "suspicious"):
+            camera = inc["kind"] != "suspicious"                 # a camera stays broken until fixed; a new fight an hour later is a new alert
+            same = next((i for i in list(verifier.incidents.values()) if i is not inc and i["title"] == inc["title"] and i.get("cam") == inc.get("cam")
+                         and (i["status"] == "pending_confirm" or resp.active(i)) and not (i.get("response") or {}).get("closed")
+                         and (camera or time.time() - i.get("t_last", i["t"]) < 600)), None)
             if same:        # the same problem again before anyone decided: one alert that says "again", not a pile
                 verifier.incidents.pop(inc["id"], None)
                 same["repeats"] = same.get("repeats", 0) + 1; same["t_last"] = time.time()
@@ -474,6 +518,19 @@ class Cam:
         vault.add("incident", data); save_incidents()
         event(self.name, f"{inc['title']}: waiting for a person to confirm", "alert", inc["kind"])
         start_response(inc)
+
+
+def camera_back(c):
+    """The picture returned by itself. If nobody has gone yet, there is nothing left to do, so the alert closes."""
+    for i in list(verifier.incidents.values()):
+        r = i.get("response")
+        if i["kind"] != "camera_offline" or i.get("cam") != c.id or not r or r["closed"]: continue
+        i.setdefault("timeline", []).append({"t": time.time(), "what": "The picture came back"})
+        if r["stage"] in ("detected", "dispatched") and not r["verdict"]:
+            resp.close(r, "Camera came back by itself", "", "CamGuard (automatic)")
+            if r.get("guard"): threading.Thread(target=bot.tell, args=(r["guard"].get("id"), f"Stand down: {c.name} is working again."), daemon=True).start()
+        save_incidents()
+    event(c.name, "The picture came back", "info", "camera")
 
 
 def finish_clip(iid, rec):
@@ -492,10 +549,10 @@ def finish_clip(iid, rec):
     if inc: inc["clip"] = len(frames); save_incidents()
 
 
-def verify_clips():
+def verify_clips(only=None):
     problems = []; gone = expired_ids(vault)
     for r in vault.records():
-        if r["kind"] != "clip" or r["data"]["incident"] in gone: continue
+        if r["kind"] != "clip" or r["data"]["incident"] in gone or only not in (None, r["data"]["incident"]): continue
         iid = r["data"]["incident"]; d = f"{CLIPS}/{iid}"; h = hashlib.sha256()
         try:
             for n in range(r["data"]["frames"]): h.update(open(f"{d}/{n:03d}.jpg", "rb").read())
@@ -608,7 +665,10 @@ def add_camera(name: str = Form(""), source: str = Form(""), role: str = Form("s
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...), name: str = Form(""), role: str = Form("scene"), operator: str = Form(""), u=Depends(need("cameras"))):
     p = f"{UP}/{uuid.uuid4().hex[:6]}_{os.path.basename(file.filename or 'clip.mp4')}"
-    open(p, "wb").write(await file.read())
+    with open(p, "wb") as f:
+        while part := await file.read(1 << 20): f.write(part)
+    cap = cv2.VideoCapture(p); ok = cap.read()[0]; cap.release()
+    if not ok: os.remove(p); return JSONResponse({"error": "That file is not a video CamGuard can play. Use an MP4 clip."}, 400)
     c = Cam(name.strip() or os.path.basename(file.filename or "clip"), p, cfg={"role": role if role in ("scene", "desk") else "scene", "operator": operator.strip()})
     cams[c.id] = c; save_cams(); event(c.name, "Recorded clip added as a camera"); return {"ok": True, "id": c.id}
 
@@ -618,7 +678,7 @@ async def cam_config(cid: str, request: Request, u=Depends(need("cameras"))):
     """Name, role (scene or desk), operator, zones, lines and key areas. Shapes are lists of [x, y] in 0..1."""
     c = cams.get(cid)
     if not c: return JSONResponse({"error": "No such camera"}, 404)
-    j = await request.json()
+    j = await jbody(request)
     def shapes(lst, kinds, npts):
         out = []
         for z in lst or []:
@@ -629,6 +689,10 @@ async def cam_config(cid: str, request: Request, u=Depends(need("cameras"))):
         return out
     if "name" in j and str(j["name"]).strip():
         old = c.name; c.name = str(j["name"]).strip()[:60]
+        if old != c.name:                                # guards are linked by camera name: keep them covering it
+            gs = guards()
+            for g in gs: g["cams"] = [c.name if x == old else x for x in g.get("cams") or []]
+            jsave(GUARDS_PATH, gs)
         if old != c.name and old in HEALTH: HEALTH[c.name] = HEALTH.pop(old)
     src = str(j.get("source") or "").strip()
     if src and not c.is_file:                            # a new address or password; the camera thread picks it up when it reconnects
@@ -732,7 +796,7 @@ def config_export(u=Depends(need("settings"))):
 
 @app.post("/api/config/import")
 async def config_import(request: Request, u=Depends(need("settings"))):
-    j = await request.json()
+    j = await jbody(request)
     if j.get("kind") != "camguard-setup": return JSONResponse({"error": "This is not a CamGuard setup file."}, 400)
     s = settings(); add = {k: v for k, v in (j.get("site") or {}).items() if k in ("site", "profile", "duty_phone", "staff", "scene", "auto_dispatch", "mode", "onboarded", "keep_days")}
     s.update(add); jsave(SET_PATH, s)
@@ -768,15 +832,18 @@ def map_image(u=Depends(need("view"))):
 
 @app.post("/api/map/pins")
 async def map_pins(request: Request, u=Depends(need("settings"))):
-    j = await request.json(); s = settings()
+    j = await jbody(request); s = settings()
     s["map_pins"] = {str(k)[:12]: [min(1.0, max(0.0, float(v[0]))), min(1.0, max(0.0, float(v[1])))] for k, v in (j.get("pins") or {}).items() if isinstance(v, list) and len(v) == 2}
     jsave(SET_PATH, s); return {"ok": True, "pins": s["map_pins"]}
 
 @app.get("/stream/{cid}")
-def stream(cid: str, u=Depends(need("view"))):
+def stream(cid: str, request: Request, u=Depends(need("view"))):
     def gen():
-        last = None
+        last = None; look = time.time() + 10; tok = request.cookies.get("cg_session", "")
         while cid in cams:
+            if time.time() > look:
+                look = time.time() + 10
+                if not auth.user_from_token(tok) and time.time() < u["expires"]: return
             j = cams[cid].jpg
             if j is not None and j is not last:
                 last = j; yield b"--f\r\nContent-Type: image/jpeg\r\n\r\n" + j + b"\r\n"
@@ -793,7 +860,9 @@ def my_cam_ids(u):
 
 @app.get("/still/{cid}")
 def still(cid: str, u=Depends(need_any("view", "respond"))):
-    if not has(u, "view") and cid not in my_cam_ids(u): return Response(status_code=403)
+    if not has(u, "view") and cid not in my_cam_ids(u):              # a guard also sees the camera they were just sent to
+        me = my_guard(u) or {}
+        if not any(i.get("cam") == cid and resp.active(i) and assigned_to(u, i, me) for i in list(verifier.incidents.values())): return Response(status_code=403)
     """The latest analysed picture. The browser refreshes it a few times a second: unlike an MJPEG stream it holds no
     connection open, so a wall of 16 cameras does not hit the browser's limit of 6 connections per server."""
     c = cams.get(cid)
@@ -844,20 +913,32 @@ def delete_guard(gid: str, u=Depends(need("users"))):
 
 
 # ---------- live state ----------
-def inc_public(i):
+def inc_public(i, slim=False):
+    """slim: a finished alert without its long history. The alert page asks for the rest when it is opened."""
+    if slim:
+        i = {k: v for k, v in i.items() if k not in ("timeline", "escalation", "evidence")} | {"slim": True}
+        if i.get("response"): i["response"] = {k: v for k, v in i["response"].items() if k not in ("log", "checklist")}
     return {k: v for k, v in i.items() if k != "snap"} | {"cam_name": i.get("cam_name", i["cam"]), "has_snap": bool(i.get("snap"))}
 
 
 def state_for(u):
-    inc = order_incidents(list(verifier.incidents.values()))
-    s = settings()
+    every = list(verifier.incidents.values()); s = settings()
+    now_open = [i for i in every if resp.active(i) or i["status"] in ("pending_confirm", "escalating") and not (i.get("response") or {}).get("closed")]
+    ids = {i["id"] for i in now_open}; done = sorted((i for i in every if i["id"] not in ids), key=lambda i: -i["t"])[:100]
+    inc = order_incidents(sorted(now_open, key=lambda i: -i["t"])[:200]) + done          # an open alert is never hidden behind old ones
     return {"cams": [cam_json(c) for c in cams.values()], "events": list(events)[:60],
-            "incidents": [inc_public(i) for i in inc[:200]],
+            "incidents": [inc_public(i, slim=i["id"] not in ids) for i in inc],
             "telegram": bool(s["token"] and s["chat"]), "telegram_bot": bool(s["token"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
             "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""), "mode": s["mode"],
             "map": {"v": s.get("map_v") if os.path.isfile(MAP_PATH) else None, "ratio": s.get("map_ratio", 0.6), "pins": s.get("map_pins", {})},
             "models": {"pose": "yolov8n-pose" if not vision.MODEL_ERR.get("yolov8n-pose.pt") else "unavailable: " + vision.MODEL_ERR["yolov8n-pose.pt"]},
-            "t": time.time()}
+            "log_ok": LOG_OK["ok"], "t": time.time()}
+
+
+@app.get("/api/incident/{iid}")
+def incident_full(iid: int, u=Depends(need("view"))):
+    i = verifier.incidents.get(iid)
+    return inc_public(i) if i else JSONResponse({"error": "No such alert"}, 404)
 
 
 @app.get("/api/state")
@@ -868,11 +949,14 @@ def state(u=Depends(need("view"))): return state_for(u)
 def live(request: Request, u=Depends(need("view"))):
     """Server-Sent Events: the same state as /api/state, pushed every second, so the page never polls."""
     def gen():
-        last = None; end = time.time() + 3600
+        last = None; sent = 0; end = time.time() + 3600; look = time.time() + 10; tok = request.cookies.get("cg_session", "")
         while time.time() < end:
+            if time.time() > look:                                    # a disabled account stops seeing the site within seconds
+                look = time.time() + 10
+                if not auth.user_from_token(tok) and time.time() < u["expires"]: return
             s = json.dumps(state_for(u), default=str)
             body = s[:s.rfind(',"t":')]
-            if body != last: last = body; yield f"data: {s}\n\n"
+            if body != last or time.time() - sent > 5: last = body; sent = time.time(); yield f"data: {s}\n\n"
             else: yield ": ping\n\n"
             time.sleep(1.0)
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -927,19 +1011,28 @@ class LiveHub(escmod.Hub):
         super().__init__(self.log_step, playbook)
 
     def log_step(self, kind, data):
+        if data.get("result") == "delivered" and (data.get("via") in ("sms", "call") or not settings()["token"]):
+            data = {**data, "result": "delivered (simulated)"}           # the evidence log must never claim a message that was not sent
         vault.add(kind, data)
         txt = data.get("result", "")
-        sim = data.get("via") in ("sms", "call") or (data.get("via") == "telegram" and not settings()["token"])
-        if sim and txt == "delivered": txt = "delivered (simulated)"
         if data.get("to"): txt = f"{data['to']} via {data.get('via', '')}: {txt}".replace(" via : ", ": ")
         self.inc.setdefault("escalation", []).append({"t": time.time(), "text": txt}); save_incidents()
 
     async def send(self, iid, person, channel):
-        ok = await super().send(iid, person, channel)
-        if ok and channel == "telegram" and settings()["token"]:
+        s = settings()
+        if channel != "telegram" or not s["token"]: return await super().send(iid, person, channel)
+        key = (iid, person, channel)                             # Telegram is real: only a message that arrived counts as delivered
+        if key in self.sent: return False
+        g = next((x for x in guards() if x.get("name", "").lower() == person.lower() and bot.linked(x.get("id"))), None)
+        if g:
+            try: await asyncio.to_thread(bot.call, "sendMessage", chat_id=bot.linked(g["id"]), text=f"BACKUP NEEDED: {self.inc['title']}. It is real. Open the guard page."); res = "delivered"
+            except Exception as e: res = f"not sent: {bot.plain(e)}"
+        else:
             res = await asyncio.to_thread(send_telegram, self.inc, self.inc.get("by", ""), person)
-            self.inc.setdefault("escalation", []).append({"t": time.time(), "text": f"Telegram: {res}"})
-        return ok
+            if res == "sent to Telegram": res = "delivered"
+        if res == "delivered": self.sent.add(key)
+        self.log("escalation", {"incident": iid, "to": person, "via": channel, "result": res})
+        return res == "delivered"
 
 
 def playbook_for(kind):
@@ -968,9 +1061,9 @@ def my_guard(u):
     return None
 
 
-def assigned_to(u, inc):
+def assigned_to(u, inc, mine=None):
     if not inc or not inc.get("response") or not inc["response"].get("guard"): return False
-    g = inc["response"]["guard"]; mg = my_guard(u)
+    g = inc["response"]["guard"]; mg = my_guard(u) if mine is None else mine
     return bool((mg and mg.get("id") == g.get("id")) or (g.get("username") and g["username"].lower() == u["username"].lower()))
 
 
@@ -1179,7 +1272,7 @@ def response_check(iid: int, idx: int = Form(-1), done: str = Form("1"), u=Depen
 @app.get("/api/my/tasks")
 def my_tasks(u=Depends(need_any("respond", "view"))):
     """The guard phone app: incidents sent to me that are still open, and my last few."""
-    mine = [i for i in verifier.incidents.values() if assigned_to(u, i)]
+    me = my_guard(u) or {}; mine = [i for i in list(verifier.incidents.values()) if assigned_to(u, i, me)]
     mine.sort(key=lambda i: -i["t"]); s = settings(); g = my_guard(u)
     month = [i for i in mine if i["t"] >= time.time() - 30 * 86400]
     def secs(i, a, b): t = (i.get("response") or {}).get("t") or {}; return t[b] - t[a] if a in t and b in t else None
@@ -1404,7 +1497,7 @@ def get_case(iid: int, u=Depends(need("audit"))):
     c = cases().get(str(iid)); inc = verifier.incidents.get(iid)
     if not c or not inc: return JSONResponse({"error": "No such case"}, 404)
     full = casemod.build_case(vault, inc)
-    probs = [p for p in verify_files(vault, SNAP) + verify_clips() if p["incident"] == iid]
+    probs = verify_files(vault, SNAP, iid) + verify_clips(iid)
     return {"case": c, "incident": inc_public(inc), "records": [{"t": r["t"], "kind": r["kind"], "data": r["data"], "hash": r["hash"]} for r in full["timeline"]],
             "chain": full["chain"], "problems": probs, "clip": jload(f"{CLIPS}/{iid}/meta.json", None), "unmasked": unmasked(u, iid)}
 
@@ -1426,7 +1519,7 @@ def case_report(iid: int, u=Depends(need("audit"))):
     c = cases().get(str(iid)); inc = verifier.incidents.get(iid)
     if not c or not inc: return HTMLResponse("No such case", 404)
     e = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    probs = [p for p in verify_files(vault, SNAP) + verify_clips() if p["incident"] == iid]; chain = vault.verify()
+    probs = verify_files(vault, SNAP, iid) + verify_clips(iid); chain = vault.verify()
     ok = chain["ok"] and not probs; s = settings(); meta = jload(f"{CLIPS}/{iid}/meta.json", {})
     ts = lambda t: time.strftime("%d %b %Y, %H:%M:%S", time.localtime(t))
     tl = "".join(f"<tr><td>{ts(x['t'])}</td><td>{e(x['what'])}</td></tr>" for x in inc.get("timeline", []))
@@ -1483,7 +1576,7 @@ def get_playbooks(u=Depends(need("view"))): return playbooks()
 
 @app.post("/api/playbooks")
 async def save_playbook(request: Request, u=Depends(need("playbooks"))):
-    pb = await request.json()
+    pb = await jbody(request)
     pb["steps"] = [{"who": str(s.get("who", "")).strip()[:60], "channels": [c for c in s.get("channels", []) if c in escmod.CHANNELS],
                     "ack_seconds": max(5, min(600, int(s.get("ack_seconds") or 30)))} for s in pb.get("steps", []) if str(s.get("who", "")).strip()]
     pb["police"] = {"after_confirm": bool(pb.get("police", {}).get("after_confirm")), "automatic": bool(pb.get("police", {}).get("automatic"))}
@@ -1502,7 +1595,7 @@ async def save_playbook(request: Request, u=Depends(need("playbooks"))):
 
 @app.post("/api/playbooks/dryrun")
 async def dryrun(request: Request, u=Depends(need("view"))):
-    pb = await request.json()
+    pb = await jbody(request)
     return {"problems": pbmod.safety_check(pb), "steps": pbmod.dry_run(pb, {"id": 0, "title": "Example alert", "level": "confirmed"})}
 
 
@@ -1566,7 +1659,7 @@ def get_site(u=Depends(need("view"))):
 
 @app.post("/api/site")
 async def set_site(request: Request, u=Depends(need("settings"))):
-    j = await request.json(); s = settings()
+    j = await jbody(request); s = settings()
     if j.get("profile") in PROFILES: s["profile"] = j["profile"]
     if j.get("mode") in ("solo", "team"): s["mode"] = j["mode"]
     if j.get("onboarded"): s["onboarded"] = True
@@ -1616,6 +1709,17 @@ def clean_old(by="CamGuard (automatic)"):
 
 
 _clean_now = threading.Event()
+
+
+LOG_OK = {"ok": None}
+
+
+def _log_check():
+    """The home page says the evidence log is intact only because this looked."""
+    while True:
+        try: LOG_OK["ok"] = vault.verify()["ok"]
+        except Exception: LOG_OK["ok"] = False
+        time.sleep(60)
 
 
 def _cleaner():
@@ -1689,8 +1793,8 @@ def ring_of(request):
 
 def start_session(resp: Response, u, request=None):
     tok = auth.token(u["id"]); ring = ring_of(request); ring[u["id"]] = tok
-    resp.set_cookie("cg_session", tok, httponly=True, samesite="strict", max_age=8 * 3600)
-    resp.set_cookie("cg_ring", " ".join(list(ring.values())[-5:]), httponly=True, samesite="strict", max_age=8 * 3600)
+    resp.set_cookie("cg_session", tok, httponly=True, samesite="strict", max_age=SESSION_HOURS * 3600)
+    resp.set_cookie("cg_ring", " ".join(list(ring.values())[-5:]), httponly=True, samesite="strict", max_age=SESSION_HOURS * 3600)
 
 
 @app.get("/api/accounts")
@@ -1710,7 +1814,7 @@ def switch_account(request: Request, uid: int = Form(0)):
     tok = ring_of(request).get(uid)
     if not tok: return JSONResponse({"error": "That account is not signed in on this device. Sign in with its password."}, 403)
     u = auth.user_from_token(tok); vault.add("account", {"action": "switched account", "user": u["username"]})
-    r = JSONResponse({"ok": True, "role": u["role"]}); r.set_cookie("cg_session", tok, httponly=True, samesite="strict", max_age=8 * 3600); return r
+    r = JSONResponse({"ok": True, "role": u["role"]}); r.set_cookie("cg_session", tok, httponly=True, samesite="strict", max_age=SESSION_HOURS * 3600); return r
 
 
 @app.get("/api/me")
@@ -1733,7 +1837,7 @@ def setup(request: Request, response: Response, username: str = Form(""), full_n
 
 @app.post("/api/login")
 def login(request: Request, username: str = Form(""), password: str = Form("")):
-    u, err = auth.login(username, password)
+    u, err = auth.login(username, password, request.client.host if request.client else "")
     if err:
         vault.add("account", {"action": "failed login", "user": username.strip().lower()[:32]})
         return JSONResponse({"error": err}, 401)
@@ -1747,16 +1851,17 @@ def logout(request: Request):
     if u: vault.add("account", {"action": "logout", "user": u["username"]})
     ring = ring_of(request); ring.pop(u["id"] if u else None, None)
     r = JSONResponse({"ok": True}); r.delete_cookie("cg_session")
-    if ring: r.set_cookie("cg_ring", " ".join(ring.values()), httponly=True, samesite="strict", max_age=8 * 3600)
+    if ring: r.set_cookie("cg_ring", " ".join(ring.values()), httponly=True, samesite="strict", max_age=SESSION_HOURS * 3600)
     else: r.delete_cookie("cg_ring")
     return r
 
 
 @app.post("/api/password")
-def change_pw(old: str = Form(""), new: str = Form(""), u=Depends(need(None))):
+def change_pw(request: Request, old: str = Form(""), new: str = Form(""), u=Depends(need(None))):
     err = auth.change_password(u["id"], old, new)
     if err: return JSONResponse({"error": err}, 400)
-    vault.add("account", {"action": "password changed", "user": u["username"]}); return {"ok": True}
+    vault.add("account", {"action": "password changed", "user": u["username"]})
+    r = JSONResponse({"ok": True}); start_session(r, u, request); return r          # this device stays signed in, the others do not
 
 
 @app.post("/api/password/check")
@@ -1824,8 +1929,8 @@ def owner_page(): return FileResponse(f"{BASE}/static/owner.html")
 
 load_incidents()
 load_cams()
-beat.start(); threading.Thread(target=_cleaner, daemon=True).start()
+beat.start(); threading.Thread(target=_log_check, daemon=True).start(); threading.Thread(target=_cleaner, daemon=True).start()
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), timeout_graceful_shutdown=2)      # Ctrl+C stops at once even with the page open

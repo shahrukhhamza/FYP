@@ -9,7 +9,7 @@ ROLES = {   # three roles only: the person who runs the system, the people who w
 }
 OLD_ROLES = {"supervisor": "operator", "auditor": "operator"}   # accounts made before the roles were merged
 COMMON = {"password", "passw0rd", "qwerty", "letmein", "admin", "welcome", "camguard", "iloveyou", "123456", "12345678", "123456789", "abc123", "pakistan", "cust"}
-SESSION_HOURS = 8; MAX_FAILS = 5; LOCK_SECONDS = 300
+SESSION_HOURS = 12; MAX_FAILS = 5; LOCK_SECONDS = 300; HARD_FAILS = 50      # many devices guessing one account together still lock it
 
 
 def password_problems(pw, username=""):
@@ -54,6 +54,7 @@ class _Rows:
 
 class Auth:
     def __init__(self, data_dir):
+        self.tries = {}
         os.makedirs(data_dir, exist_ok=True)
         if store.enabled:
             store.init(); self.db = store.PgUsers(); self.IntegrityError = __import__("psycopg").errors.UniqueViolation
@@ -98,17 +99,21 @@ class Auth:
             return None, "That username already exists"
         return self.get(c.lastrowid), None
 
-    def login(self, username, pw):
+    def login(self, username, pw, where=""):
+        """where: the address of the device. Wrong tries are counted per device, so a stranger cannot lock the real person out."""
+        key = (username.strip().lower(), where); now = time.time(); self.tries = {k: v for k, v in self.tries.items() if v[1] > now}
+        n, until = self.tries.get(key, (0, 0))
+        if n >= MAX_FAILS: return None, f"Too many wrong passwords from this device. Try again in {int(until - now) // 60 + 1} minute(s)"
         r = self.db.execute("SELECT * FROM users WHERE username=?", (username.strip().lower(),)).fetchone()
         if not r:
-            _hash(pw, b"x" * 16); return None, "Wrong username or password"          # same time cost for unknown users
-        now = time.time()
+            _hash(pw, b"x" * 16); self.tries[key] = (n + 1, now + LOCK_SECONDS); return None, "Wrong username or password"          # same time cost for unknown users
         if r[8] > now: return None, f"Account locked for {int(r[8] - now) // 60 + 1} more minute(s) after too many wrong passwords"
         if not r[6]: return None, "This account is disabled. Ask an administrator."
         if not hmac.compare_digest(_hash(pw, r[4]), r[5]):
-            f = r[7] + 1
-            self.db.execute("UPDATE users SET fails=?, locked_until=? WHERE id=?", (0 if f >= MAX_FAILS else f, now + LOCK_SECONDS if f >= MAX_FAILS else 0, r[0])); self.db.commit()
-            return None, "Wrong username or password" + (f" ({MAX_FAILS - f} tries left)" if f < MAX_FAILS else ": account locked for 5 minutes")
+            f = r[7] + 1; self.tries[key] = (n + 1, now + LOCK_SECONDS); left = MAX_FAILS - n - 1
+            self.db.execute("UPDATE users SET fails=?, locked_until=? WHERE id=?", (0 if f >= HARD_FAILS else f, now + LOCK_SECONDS if f >= HARD_FAILS else 0, r[0])); self.db.commit()
+            return None, "Wrong username or password" + (f" ({left} tries left)" if left > 0 else ": wait 5 minutes before trying again")
+        self.tries.pop(key, None)
         self.db.execute("UPDATE users SET fails=0, locked_until=0, last_login=? WHERE id=?", (now, r[0])); self.db.commit()
         return self.get(r[0]), None
 
@@ -135,8 +140,13 @@ class Auth:
 
     def active_admins(self): return self.db.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]
 
+    def _mark(self, uid):
+        """Changes when the password does, so changing or resetting a password signs out every other device."""
+        r = self.db.execute("SELECT pw FROM users WHERE id=?", (uid,)).fetchone()
+        return hmac.new(self.key, bytes(r[0]), hashlib.sha256).hexdigest()[:16] if r else ""
+
     def token(self, uid):     # signed session token: base64(json).signature
-        body = base64.urlsafe_b64encode(json.dumps({"u": uid, "e": time.time() + SESSION_HOURS * 3600}).encode()).decode()
+        body = base64.urlsafe_b64encode(json.dumps({"u": uid, "e": time.time() + SESSION_HOURS * 3600, "p": self._mark(uid)}).encode()).decode()
         return body + "." + hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
 
     def user_from_token(self, tok):
@@ -146,6 +156,6 @@ class Auth:
             d = json.loads(base64.urlsafe_b64decode(body))
             if d["e"] < time.time(): return None
             u = self.get(d["u"])
-            return u if u and u["active"] else None
+            return {**u, "expires": d["e"]} if u and u["active"] and hmac.compare_digest(d.get("p", ""), self._mark(d["u"])) else None
         except Exception:
             return None

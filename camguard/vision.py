@@ -27,11 +27,15 @@ def yolo(name):
         MODEL_ERR[name] = type(e).__name__; return None
 
 
+_haar_lock = threading.Lock()             # one OpenCV cascade must not be used by two threads at once: it crashes at random
+
+
 def faces(bgr):
     g = cv2.equalizeHist(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY))
     m = max(24, bgr.shape[1] // 30)
-    out = list(_face.detectMultiScale(g, 1.1, 4, minSize=(m, m)))
-    out += list(_profile.detectMultiScale(g, 1.1, 4, minSize=(m, m)))
+    with _haar_lock:
+        out = list(_face.detectMultiScale(g, 1.1, 4, minSize=(m, m)))
+        out += list(_profile.detectMultiScale(g, 1.1, 4, minSize=(m, m)))
     return out
 
 
@@ -57,7 +61,7 @@ def eyes_open(bgr, kp):
     roi = bgr[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
     if roi.size == 0 or roi.shape[1] < 24: return None
     g = cv2.equalizeHist(cv2.cvtColor(cv2.resize(roi, (120, int(120 * roi.shape[0] / roi.shape[1]) or 1)), cv2.COLOR_BGR2GRAY))
-    return len(_eye.detectMultiScale(g, 1.1, 3, minSize=(14, 14))) > 0
+    with _haar_lock: return len(_eye.detectMultiScale(g, 1.1, 3, minSize=(14, 14))) > 0
 
 
 def in_poly(pt, poly):

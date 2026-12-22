@@ -90,6 +90,7 @@ const kind = (k) => KIND[k] || [cap(String(k || 'Alert').replace(/_/g, ' ')), 'a
 const status = (s) => STATUS[s] || [cap(String(s || '').replace(/_/g, ' ')), ''];
 const grade = (l) => { const [, c, n] = lvl(l); return `<span class="grade" aria-label="${lvl(l)[0]}">${[1, 2, 3].map((i) => `<i style="${i <= n ? `background:var(--${c})` : ''}"></i>`).join('')}</span>`; };
 function camState(c) {
+  if (c.state !== 'offline' && c.state !== 'tamper' && activeIncidents().some((i) => i.cam === c.id)) return ['Open alert', 'bad'];
   const map = { ok: 'ok', warn: 'warn', tamper: 'bad', offline: 'bad', connecting: '' };
   return [cap(c.text || c.state), map[c.state] ?? ''];
 }
@@ -246,13 +247,20 @@ async function wzFinish(withGuard) {
 async function logout() { await post('/api/logout'); location.hash = ''; boot(); }
 
 /* ---------- live data: Server-Sent Events, with polling as a fallback ---------- */
+let RX = Date.now();
+const gotData = () => { RX = Date.now(); const b = $('lost'); if (b) b.remove(); };
+setInterval(() => {          /* a frozen screen must never look like a quiet night */
+  if (!ME || $('lost') || Date.now() - RX < 12000) return;
+  const b = document.createElement('div'); b.id = 'lost'; b.className = 'lost'; b.setAttribute('role', 'alert');
+  b.textContent = 'No connection to CamGuard. This screen is not up to date. Check that the CamGuard computer is running.'; document.body.prepend(b); chime(2);
+}, 2000);
 let es = null, pollT = null, tickN = 0, esFails = 0, slowT = null;
 function stopLive() { if (es) es.close(); es = null; clearInterval(pollT); pollT = null; }
 function startLive() {
   stopLive();
   if (window.EventSource && esFails < 3) {
     es = new EventSource('/api/live');
-    es.onmessage = (m) => { try { applyState(JSON.parse(m.data)); } catch (e) { /* bad frame */ } };
+    es.onmessage = (m) => { try { gotData(); applyState(JSON.parse(m.data)); } catch (e) { /* bad frame */ } };
     es.onerror = () => { esFails++; if (esFails >= 3) { stopLive(); startLive(); } };
   } else pollT = setInterval(async () => { await refreshState(); applyState(S); }, 2000);
   clearInterval(slowT); slowT = setInterval(async () => { if (!ME) return; if (++tickN % 5 === 0) await refreshGuards(); await refreshStaff(); }, 3000);
@@ -264,7 +272,7 @@ function applyState(s) {
   nav(); nudgeCheck(); alarmBar();
   if (LIVE.has(parts()[0])) render();
 }
-async function refreshState() { try { const s = await api('/api/state'); if (s.cams) { S = s; PERMS = s.perms || PERMS; } } catch (e) { /* signed out */ } }
+async function refreshState() { try { const s = await api('/api/state'); if (s.cams) { S = s; gotData(); PERMS = s.perms || PERMS; } } catch (e) { /* signed out */ } }
 async function refreshGuards() { try { const g = await api('/api/guards'); if (Array.isArray(g)) GUARDS = g; } catch (e) { /* signed out */ } }
 async function refreshStaff() { try { const s = await api('/api/staffwatch'); if (s.desks) { STAFF = s; nudgeCheck(); if (parts()[0] === 'staff') render(); } } catch (e) { /* signed out */ } }
 let audioCtx = null;
@@ -338,7 +346,7 @@ const LOGO_SVG = '<svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path
 let READYNAV = null, readyNavT = 0;
 function readyNav() { if (!isAdmin()) return null; if (Date.now() - readyNavT > 60000) { readyNavT = Date.now(); api('/api/readiness').then((r) => { if (r && r.total) { READYNAV = r; nav(); } }).catch(() => {}); } return READYNAV; }
 function sbItem(href, icon, label, on, badge, hot) {
-  return `<a href="${href}" class="sbi${on ? ' on' : ''}"${on ? ' aria-current="page"' : ''}>${ic(icon)}<span class="l">${label}</span>${badge ? `<span class="cnt${hot ? ' hot' : ''}">${badge}</span>` : ''}</a>`;
+  return `<a href="${href}" aria-label="${label}${badge ? `, ${badge}` : ''}" class="sbi${on ? ' on' : ''}"${on ? ' aria-current="page"' : ''}>${ic(icon)}<span class="l">${label}</span>${badge ? `<span class="cnt${hot ? ' hot' : ''}">${badge}</span>` : ''}</a>`;
 }
 function nav() {
   if (!ME) return;
@@ -413,7 +421,7 @@ async function decide(id, action) {
 function tileOver(c) {
   const [t, cls] = camState(c);
   const role = c.role === 'desk' ? `<span class="pill info">${ic('desk')}${esc(c.operator || 'Desk')}</span>` : '';
-  const badge = c.state === 'offline' ? '<span class="pill">NO SIGNAL</span>' : c.state === 'connecting' ? '<span class="pill">CONNECTING</span>' : '<span class="pill live"><span class="d"></span>LIVE</span>';
+  const badge = c.state === 'offline' ? '<span class="pill">NO SIGNAL</span>' : c.state === 'connecting' ? `<span class="pill">${/learning/i.test(c.text || '') ? 'LEARNING' : 'CONNECTING'}</span>` : '<span class="pill live"><span class="d"></span>LIVE</span>';
   return `<div class="ov">${badge}${role}<span class="grow"></span></div><div class="ov b"><span class="pill ${cls}"><span class="d"></span>${esc(t)}</span></div>`;
 }
 function camTile(c) {
@@ -471,11 +479,12 @@ function track(i, mini) {
   const cur = stageIdx(r), T = r.t || {}, sc = `--sc:var(--${r.verdict && !r.verdict.real ? 'ok' : lvl(i.level)[1] === 'info' ? 'info' : r.verdict ? 'bad' : 'accent'})`;
   if (mini) return `<div class="mini-track" style="${sc}">${STAGES.map((s, n) => `<i class="${n < cur || r.closed ? 'done' : n === cur ? (r.overdue ? 'late' : 'done') : n === cur + 1 && !r.closed ? 'now' : ''}"></i>`).join('')}</div>`;
   return `<div class="track" style="${sc}">${STAGES.map(([k, l, icn], n) => {
-    let cls = n <= cur ? 'done' : n === cur + 1 && !r.closed ? 'now' : '';
+    const skip = n < cur && n > 0 && !T[k];                              // decided from the video: nobody reported this step
+    let cls = skip ? 'skip' : n <= cur ? 'done' : n === cur + 1 && !r.closed ? 'now' : '';
     if (cls === 'now' && r.overdue) cls += ' late';
     let lab = l; if (k === 'verdict' && r.verdict) lab = r.verdict.real ? 'Real' : 'Normal';
     const t = T[k], prev = n ? T[STAGES[n - 1][0]] || T.detected : null;
-    return `<div class="st ${cls}"><span class="dot2">${n <= cur ? ic(icn) : n + 1}</span><span class="lb">${lab}</span><span class="tm">${t ? hms(t) + (prev && n ? ` · +${mmss(t - prev)}` : '') : cls.startsWith('now') ? since(T[STAGES[cur][0]] || T.detected) : '&nbsp;'}</span></div>`;
+    return `<div class="st ${cls}"><span class="dot2">${skip ? '–' : n <= cur ? ic(icn) : n + 1}</span><span class="lb">${lab}</span><span class="tm">${t ? hms(t) + (prev && n ? ` · +${mmss(t - prev)}` : '') : skip ? 'not reported' : cls.startsWith('now') ? since(T[STAGES[cur][0]] || T.detected) : '&nbsp;'}</span></div>`;
   }).join('')}</div>`;
 }
 function rcard(i) {
@@ -565,7 +574,7 @@ PAGES.home = function () {
   if (f) {
     const cam = camById(f.cam), r = f.response;
     hero = `<section class="hero bad"><div class="hm">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : ''}</div><div class="hs"></div>
-      <span class="hlive"><i></i>${f.has_snap ? 'SNAPSHOT' : 'LIVE'} · ${esc(f.cam_name)}</span>
+      <span class="hlive"><i></i>${f.has_snap ? 'SNAPSHOT' : cam && cam.state === 'offline' ? 'NO SIGNAL' : 'LIVE'} · ${esc(f.cam_name)}</span>
       <div class="hb"><div class="row-flex" style="gap:8px"><span class="chip bad">${verdictOf(f) ? esc(verdictOf(f)[0]) : 'Needs your decision'}</span><span class="small" style="color:#d9b8b5">${since(f.t)} ago</span></div>
       <h2>${esc(shortTitle(f))}</h2><p>${esc(f.cam_name)}${r ? ' · ' + respLine(f) : ''}</p><span class="grow"></span>
       <div class="row-flex" style="gap:10px;flex-wrap:wrap"><a class="btn primary" href="#live" onclick="FOCUS=${f.id}">Open in console</a>${r && r.guard && r.guard.phone ? `<a class="btn glass" href="tel:${esc(r.guard.phone)}">${ic('phone')}Call ${esc(r.guard.name.split(' ')[0])}</a>` : ''}${list.length > 1 ? `<span class="small" style="color:#a99">+${plural(list.length - 1, 'more open alert')}</span>` : ''}</div></div></section>`;
@@ -582,7 +591,7 @@ PAGES.home = function () {
   const feed = S.incidents.slice().sort((a, b) => b.t - a.t).slice(0, 5).map((i) => { const v = verdictOf(i), c = v ? (v[1] === 'ok' ? 'ok' : 'bad') : lvl(i.level)[1]; return `<a class="fd" href="#incident/${i.id}"><span class="tm tnum">${hhmm(i.t)}</span><i style="background:var(--${c})"></i><span class="grow" style="min-width:0"><b class="ellip">${esc(shortTitle(i))}</b><small class="ellip">${esc(i.cam_name)} · ${v ? esc(v[0]) : i.response ? respLine(i) : 'Waiting for a decision'}</small></span></a>`; }).join('');
   const guards = (GUARDS.length ? GUARDS.slice(0, 6) : []).map((g) => { const j = jobOf(g), on = (g.status || 'On shift') === 'On shift', c = j ? 'warn' : on ? 'ok' : 'idle'; return `<div class="gr">${avatar(g.name)}<span class="sd" style="background:var(--${c})"></span><span class="grow" style="min-width:0"><b class="ellip">${esc(g.name)}</b><small style="color:var(--${c})">${j ? esc(STAGES[stageIdx(j.response)][1]) + ' · ' + esc(j.cam_name) : esc(g.status || 'On shift')}</small></span>${g.phone ? `<a class="ib" href="tel:${esc(g.phone)}" title="Call ${esc(g.name)}">${ic('phone')}</a>` : ''}</div>`; }).join('') || `<div class="small muted">No guards added yet.${isAdmin() ? ' <a href="#setup/people">Add guards</a>' : ''}</div>`;
   const issues = cams.filter((c) => c.state === 'offline' || c.state === 'tamper' || c.state === 'warn');
-  const sys = [['Recording', `${st.online} of ${st.total} cameras`, st.online === st.total], ['Needs a look', issues.length ? issues.map((c) => c.name).join(', ') : 'Nothing', !issues.length], ['Phone alerts', S.telegram ? 'On' : 'Not set up', !!S.telegram], ['Evidence log', 'Sealed and chained', true]];
+  const sys = [['Watching', `${st.online} of ${st.total} cameras`, st.online === st.total], ['Needs a look', issues.length ? issues.map((c) => c.name).join(', ') : 'Nothing', !issues.length], ['Phone alerts', S.telegram_bot ? 'On' : 'Not set up', !!S.telegram_bot], ['Evidence log', S.log_ok == null ? 'Checking' : S.log_ok ? 'Checked, intact' : 'Changed by someone', S.log_ok !== false]];
   return `<div class="hm2"><div class="hmain">
     <div class="hhead"><div><div class="small muted">${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} · ${esc(S.site || '')}</div><h1>${hello}, ${esc(ME.full_name.split(' ')[0])}</h1></div><span class="grow"></span><a class="btn" href="#sim">Start a drill</a><a class="btn primary" href="#live">Open console</a></div>
     ${hero}<div class="kpis">${kpis}</div>
@@ -635,7 +644,7 @@ PAGES.live = function () {
   if (f) {
     const r = f.response, v = verdictOf(f), late = lateText(r), [lt, lc] = lvl(f.level), cam = camById(f.cam);
     dr = `<div class="dh"><i class="pd"></i><b>Alert ${k + 1} of ${list.length}</b><span class="grow"></span>${list.length > 1 ? `<button class="ib" onclick="focusInc(${list[(k - 1 + list.length) % list.length].id})" title="Previous (K)">${ic('back')}</button><button class="ib" style="transform:scaleX(-1)" onclick="focusInc(${list[(k + 1) % list.length].id})" title="Next (J)">${ic('back')}</button>` : ''}</div>
-      <div class="db"><div class="dmed">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : `<div class="vid"><div class="ph">${ic(kind(f.kind)[1])}</div></div>`}<span class="rp">${f.has_snap ? 'REPLAY' : 'LIVE'}</span></div>
+      <div class="db"><div class="dmed">${f.has_snap ? vid(null, { snap: f.id, v: f.clip || 0 }) : cam ? vid(cam.id) : `<div class="vid"><div class="ph">${ic(kind(f.kind)[1])}</div></div>`}<span class="rp">${f.has_snap ? 'REPLAY' : cam && cam.state === 'offline' ? 'NO SIGNAL' : 'LIVE'}</span></div>
       <div class="row-flex" style="gap:6px;flex-wrap:wrap"><span class="chip ${lc}">${lt}</span><span class="chip">${esc(kind(f.kind)[0])}</span>${late ? `<span class="chip bad">${esc(late)}</span>` : ''}</div>
       <div><h2 class="dt">${esc(shortTitle(f))}</h2><div class="small muted">${esc(f.cam_name)} · ${hhmm(f.t)} · ${since(f.t)} ago</div></div>
       <p class="dw">${esc(f.detail || 'Raised by the AI checks on this camera.')}</p>
@@ -671,11 +680,12 @@ function setCols(n) { wallCols = n; try { localStorage.cg_cols = n; } catch (e) 
 
 /* ---------- Incident detail: response tracker, verdict, guard, checklist, replay (UI3) ---------- */
 LIVE.add('incident');
-let PB = null;
-ONROUTE.incident = async (id) => { const i = S && S.incidents.find((x) => String(x.id) === id); if (i) seen(i); if (!PB) { const p = await api('/api/playbooks'); PB = Array.isArray(p) ? p : []; rerender(); } };
+let PB = null, OLD = null;          // OLD: a finished alert, fetched in full when its page is opened
+ONROUTE.incident = async (id) => { const i = S && S.incidents.find((x) => String(x.id) === id); if (i) seen(i); if (!i || i.slim) { OLD = await api('/api/incident/' + id); rerender(); } if (!PB) { const p = await api('/api/playbooks'); PB = Array.isArray(p) ? p : []; rerender(); } };
 PAGES.incident = function (id) {
-  const i = S.incidents.find((x) => String(x.id) === id);
-  if (!i) return crumb('#live', 'Home') + `<div class="card">${emptyState('inbox', 'Alert not found', 'It may be older than the last 200 alerts kept on screen. Cases keep confirmed alerts for good.')}</div>`;
+  let i = S.incidents.find((x) => String(x.id) === id);
+  if (!i || i.slim) { if (OLD && String(OLD.id) === id) i = OLD; else if (!OLD || !OLD.error) return crumb('#response', 'Alerts') + '<div class="skeleton" style="height:320px"></div>'; }
+  if (!i) return crumb('#live', 'Home') + `<div class="card">${emptyState('inbox', 'Alert not found', 'There is no alert with this number.')}</div>`;
   if (!SEEN.has(alarmKey(i))) setTimeout(() => seen(i));
   const [lt, lc] = lvl(i.level), [kt, ki] = kind(i.kind), cam = camById(i.cam), r = i.response, v = verdictOf(i), late = lateText(r);
   const pend = pending(), idx = pend.findIndex((x) => x.id === i.id);
@@ -697,7 +707,7 @@ PAGES.incident = function (id) {
   let verdict;
   if (r && r.closed) verdict = `<div class="banner ${v && v[1] === 'bad' ? 'bad' : 'ok'}">${ic('check')}<span>${v ? v[0] : 'Closed'}. Closed by ${esc(r.closed.by)} at ${hhmm(r.closed.t)}: ${esc(r.closed.action)}</span></div>${r.closed.note ? `<p class="small muted" style="margin-top:8px">${esc(r.closed.note)}</p>` : ''}`;
   else if (!v) verdict = can('decide') ? `<div class="big-choice"><button class="btn bad" onclick="askReal(${i.id})">${ic('siren')}Real incident<small>Backup and the plan start</small></button><button class="btn" onclick="askNormal(${i.id})">${ic('check')}Normal activity<small>Guard stands down</small></button></div>
-      <p class="small muted" style="margin-top:10px">${r && r.guard ? `${esc(r.guard.name)} can also answer from the scene on their phone. ` : ''}Keys: <span class="kbd">C</span> real · <span class="kbd">R</span> normal · <span class="kbd">J</span>/<span class="kbd">K</span> next</p>`
+      <p class="small muted" style="margin-top:10px">${r && r.guard ? `${esc(r.guard.name)} can also answer from the scene on their phone. ` : ''}Keys: <span class="kbd">R</span> real · <span class="kbd">N</span> normal · <span class="kbd">J</span>/<span class="kbd">K</span> next</p>`
     : `<p class="small muted">${r && r.guard ? esc(r.guard.name) + ' answers from the scene, or the control room decides from the video.' : 'The control room decides.'}</p>`;
   else verdict = `<div class="banner ${v[1]}">${ic(v[1] === 'bad' ? 'siren' : 'check')}<span>${v[0]}${r && r.verdict ? `, said ${esc(r.verdict.by)} at ${hhmm(r.verdict.t)}` : i.by ? ` · ${esc(i.by)}` : ''}</span></div>
       ${r && r.verdict && r.verdict.note ? `<p class="small muted" style="margin-top:8px">${esc(r.verdict.note)}</p>` : ''}
@@ -705,11 +715,11 @@ PAGES.incident = function (id) {
   const after = (i.status === 'confirmed' || i.status === 'escalating') ? `<div class="row-flex" style="margin-top:12px">${can('decide') ? (i.police ? `<span class="chip bad">${ic('siren')}Police alerted</span>` : `<button class="btn small danger" onclick="policeAlert(${i.id})">${ic('siren')}Alert the police</button>`) : ''}
       ${can('audit') ? `<a class="btn small" href="#case/${i.id}">${ic('folder')}Open case</a>` : ''}</div>` : '';
   /* guard card */
-  const g = r && r.guard, gp = g ? GUARDS.find((x) => x.id === g.id) || g : null, avail = GUARDS.filter((x) => (x.status || 'On shift') !== 'Off shift');
+  const g = r && r.guard, gp = g ? GUARDS.find((x) => x.id === g.id) || g : null, avail = GUARDS.filter((x) => (x.status || 'On shift') !== 'Off shift' && !(g && x.id === g.id));
   const guardCard = r ? `<div class="card pad"><div class="section-t">Guard</div>
     ${g ? `<div class="row-flex">${avatar(g.name)}<div class="grow" style="min-width:0"><b>${esc(g.name)}</b><div class="small muted">${respLine(i)}</div></div>${gp.phone ? `<a class="btn small" href="tel:${esc(String(gp.phone).replace(/\s/g, ''))}">${ic('phone')}Call</a>` : ''}</div>` : `<div class="banner warn">${ic('alert')}<span>No guard sent. Send one now.</span></div>`}
     ${(r.log || []).filter((x) => /^No answer/.test(x.text)).map((x) => `<p class="small" style="color:var(--bad);margin-top:8px">${esc(x.text)}</p>`).join('')}
-    ${!r.closed && can('dispatch') && avail.length ? `<div class="row-flex" style="margin-top:12px"><select id="sendG" style="flex:1">${avail.map((x) => `<option value="${esc(x.id)}" ${g && g.id === x.id ? 'disabled' : ''}>${esc(x.name)}${(x.cams || []).includes(i.cam_name) ? ' (covers this camera)' : ''}${x.status && x.status !== 'On shift' ? ' · ' + esc(x.status) : ''}</option>`).join('')}</select><button class="btn small" onclick="sendGuard(${i.id})">${ic('bell')}${g ? 'Send another' : 'Send'}</button></div>` : ''}
+    ${!r.closed && can('dispatch') && avail.length ? `<div class="row-flex" style="margin-top:12px"><select id="sendG" aria-label="Guard to send" style="flex:1">${avail.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}${(x.cams || []).includes(i.cam_name) ? ' (covers this camera)' : ''}${x.status && x.status !== 'On shift' ? ' · ' + esc(x.status) : ''}</option>`).join('')}</select><button class="btn small" onclick="sendGuard(${i.id})">${ic('bell')}${g ? 'Send another' : 'Send'}</button></div>` : ''}
     ${!r.closed && g && can('dispatch') && r.stage !== 'on_scene' && r.stage !== 'verdict' ? `<div class="row-flex small" style="margin-top:10px;gap:6px"><span class="muted">Heard on the radio?</span>${r.stage === 'dispatched' ? `<button class="btn small" onclick="setStage(${i.id},'acknowledged')">On the way</button>` : ''}<button class="btn small" onclick="setStage(${i.id},'on_scene')">On scene</button></div>` : ''}</div>` : '';
   const checklist = r && r.checklist && r.checklist.length ? `<div class="card pad"><div class="section-t">What to do</div><div class="chk">${r.checklist.map((c, n) => `<label class="${c.done ? 'done' : ''}"><input type="checkbox" ${c.done ? 'checked' : ''} ${r.closed || !can('dispatch') ? 'disabled' : ''} onchange="tick(${i.id},${n},this.checked)"><span>${esc(c.text)}${c.done && c.by ? ` <span class="small muted">· ${esc(c.by)}</span>` : ''}</span></label>`).join('')}</div></div>` : '';
   const steps = pb && v && v[1] === 'bad' ? pb.steps.map((s, n) => {
@@ -759,13 +769,13 @@ function policeAlert(id) {
 }
 addEventListener('keydown', (e) => {
   if (!ME || e.target.closest('input,textarea,select,[contenteditable]') || $('dlg').open || e.metaKey || e.ctrlKey || e.altKey) return;
-  const p = parts(), pend = pending(); if (!pend.length && !['c', 'r'].includes(e.key)) return;
+  const p = parts(), pend = pending(); if (!pend.length && !['r', 'n'].includes(e.key)) return;
   const cur = p[0] === 'incident' ? pend.findIndex((x) => String(x.id) === p[1]) : -1;
   if (e.key === 'j' || e.key === 'k') { const n = pend[(cur + (e.key === 'j' ? 1 : -1) + pend.length) % pend.length] || pend[0]; location.hash = '#incident/' + n.id; }
   if (p[0] === 'incident' && can('decide')) {
-    const i = S.incidents.find((x) => String(x.id) === p[1]);
-    if (i && !verdictOf(i) && e.key === 'c') askReal(i.id);
-    if (i && !verdictOf(i) && e.key === 'r') askNormal(i.id);
+    const i = S.incidents.find((x) => String(x.id) === p[1]);          // the same keys as in the console
+    if (i && !verdictOf(i) && e.key === 'r') askReal(i.id);
+    if (i && !verdictOf(i) && e.key === 'n') askNormal(i.id);
   }
 });
 

@@ -201,17 +201,21 @@ function summary(r) {
   if (r.kind === 'unmask') return `Faces unmasked on #${d.incident} by ${d.by}: ${d.reason}`;
   if (r.kind === 'case') return `Case #${d.incident} ${d.action} by ${d.by}`;
   if (r.kind === 'config') return `Settings changed by ${d.by}: ${Object.entries(d).filter(([k]) => k !== 'by').map(([k, v]) => k + ' ' + v).join(', ')}`;
-  return JSON.stringify(d);
+  if (r.kind === 'dispatch') return `${d.to} sent to #${d.incident}: ${d.text}`;
+  if (r.kind === 'response') return `#${d.incident} ${d.stage === 'acknowledged' ? 'on the way' : d.stage === 'on_scene' ? 'on scene' : String(d.stage || d.action || '').replace(/_/g, ' ')}${d.by ? ' · ' + d.by : ''}`;
+  if (r.kind === 'phone') return `${d.guard}'s phone ${d.linked ? 'linked' : 'turned off'}`;
+  if (r.kind === 'expired') return `Photos and clips of ${d.incidents.length} old alert${d.incidents.length === 1 ? '' : 's'} deleted after ${d.days} days by ${d.by}`;
+  return Object.entries(d).map(([k, v]) => `${cap(k.replace(/_/g, ' '))}: ${v && typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ');
 }
 PAGES.log = function () {
-  let h = `<div class="top"><div><h1>Cases</h1><div class="sub">Every event, decision, clip and sign-in is chained by hash. Changing or deleting one breaks the chain.</div></div></div>` + caseTabs('log');
+  let h = `<div class="top"><div><h1>Evidence log</h1><div class="sub">Every event, decision, clip and sign-in is chained by hash. Changing or deleting one breaks the chain.</div></div></div>` + caseTabs('log');
   if (!AUDIT) return h + '<div class="skeleton" style="height:320px"></div>';
   if (AUDIT.error) return h + `<div class="banner bad">${esc(AUDIT.error)}</div>`;
   const bad = !AUDIT.verify.ok || (AUDIT.file_problems || []).length;
   h += `<div class="banner ${bad ? 'bad' : 'ok'}" style="margin-bottom:var(--gap)">${ic(bad ? 'alert' : 'shield')}<span>${bad ? 'Integrity problem: the log, a snapshot or a clip was changed' + (AUDIT.verify.broken_at != null ? ' at record ' + AUDIT.verify.broken_at : '') : `Chain intact. ${AUDIT.total} records, none edited or removed.`}</span></div>`;
   const kinds = ['all', ...new Set(AUDIT.records.map((r) => r.kind))], recs = AUDIT.records.filter((r) => auditKind === 'all' || r.kind === auditKind);
   h += `<div class="seg" style="margin-bottom:12px">${kinds.map((k) => `<button class="${auditKind === k ? 'on' : ''}" onclick="auditKind='${esc(k)}';rerender()">${k === 'all' ? 'All' : esc(cap(k))}</button>`).join('')}</div>`;
-  h += `<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:170px">Time</th><th style="width:110px">Kind</th><th>What happened</th><th style="width:120px">Hash</th></tr></thead><tbody>${recs.slice(0, auditShow).map((r) => `<tr><td class="tnum muted small">${new Date(r.t * 1000).toLocaleString()}</td><td><span class="chip">${esc(r.kind)}</span></td><td>${esc(summary(r))}</td><td class="mono muted">${esc(r.hash.slice(0, 12))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No records.</td></tr>'}</tbody></table></div>`;
+  h += `<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:170px">Time</th><th style="width:110px">Kind</th><th>What happened</th><th style="width:120px">Hash</th></tr></thead><tbody>${recs.slice(0, auditShow).map((r) => `<tr><td class="tnum muted small">${dateTime(r.t)}:${String(new Date(r.t * 1000).getSeconds()).padStart(2, '0')}</td><td><span class="chip">${esc(r.kind)}</span></td><td>${esc(summary(r))}</td><td class="mono muted">${esc(r.hash.slice(0, 12))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No records.</td></tr>'}</tbody></table></div>`;
   if (recs.length > auditShow) h += `<div style="text-align:center;margin-top:16px"><button class="btn" onclick="auditShow+=80;rerender()">Show more</button></div>`;
   return h;
 };
@@ -275,9 +279,9 @@ PAGES.response = function () {
   const maxR = Math.max(1, ...m.reasons.map((x) => x[1]));
   const side = `<div class="side">
     <div class="card pad"><div class="section-t">Why alarms were normal</div>${m.reasons.length ? `<div class="stack" style="gap:12px">${m.reasons.map(([k, n]) => `<div class="hbar"><span>${esc(k)}</span><b class="tnum" style="text-align:right">${n}</b><div class="b"><i style="width:${100 * n / maxR}%"></i></div></div>`).join('')}</div><p class="small muted" style="margin-top:12px">If one camera keeps giving the same reason, change its zones or limits.</p>` : '<p class="small muted">No false alarms in this period.</p>'}</div>
-    <div class="card"><div class="card-h"><h2>Guards</h2></div>${m.guards.length ? `<div class="tbl-wrap" style="border:0;box-shadow:none"><table class="tbl"><thead><tr><th>Guard</th><th>Sent</th><th>Answer</th><th>To scene</th><th>Missed</th></tr></thead><tbody>${m.guards.map((g) => `<tr><td><b>${esc(g.name)}</b></td><td class="tnum">${g.sent}</td><td class="tnum">${t(g.avg_ack)}</td><td class="tnum">${t(g.avg_scene)}</td><td class="tnum" style="color:${g.missed ? 'var(--bad)' : 'inherit'}">${g.missed}</td></tr>`).join('')}</tbody></table></div>` : '<p class="pad small muted">No guard has been sent yet.</p>'}</div></div>`;
+    <div class="card"><div class="card-h"><h2>Guards</h2></div>${m.guards.length ? `<div class="tbl-wrap" style="border:0;box-shadow:none"><table class="tbl tight"><thead><tr><th>Guard</th><th>Sent</th><th>Answer</th><th>To scene</th><th>Missed</th></tr></thead><tbody>${m.guards.map((g) => `<tr><td><b>${esc(g.name)}</b></td><td class="tnum">${g.sent}</td><td class="tnum">${t(g.avg_ack)}</td><td class="tnum">${t(g.avg_scene)}</td><td class="tnum" style="color:${g.missed ? 'var(--bad)' : 'inherit'}">${g.missed}</td></tr>`).join('')}</tbody></table></div>` : '<p class="pad small muted">No guard has been sent yet.</p>'}</div></div>`;
   const rel = (r, k, from) => (r.t[k] && r.t[from] ? `<span class="tnum">${mmss(r.t[k] - r.t[from])}</span>` : '<span class="muted">—</span>');
-  const rows = RESP.incidents.map((i) => { const r = i.response, v = verdictOf(i); return `<tr onclick="location.hash='#incident/${i.id}'" style="cursor:pointer"><td class="tnum">${dateTime(i.t)}</td><td><b>${esc(i.title)}</b>${i.drill ? ' <span class="chip info">Drill</span>' : ''}<div style="margin-top:6px;max-width:220px">${track(i, true)}</div></td><td>${r.guard ? esc(r.guard.name) : '<span class="muted">none</span>'}</td>
+  const rows = RESP.incidents.map((i) => { const r = i.response, v = verdictOf(i); return `<tr onclick="location.hash='#incident/${i.id}'" style="cursor:pointer"><td class="tnum">${dateTime(i.t)}</td><td style="min-width:120px"><b>${esc(i.title)}</b>${i.drill ? ' <span class="chip info">Drill</span>' : ''}<div style="margin-top:6px;max-width:220px">${track(i, true)}</div></td><td>${r.guard ? esc(r.guard.name) : '<span class="muted">none</span>'}</td>
     <td>${rel(r, 'acknowledged', 'dispatched')}</td><td>${rel(r, 'on_scene', 'dispatched')}</td><td>${v ? `<span class="chip ${v[1]}">${v[0]}</span>` : '<span class="chip warn">Open</span>'}${r.verdict && !r.verdict.real ? `<div class="small muted">${esc(r.verdict.reason)}</div>` : ''}</td><td>${r.closed ? `<span class="small">${esc(r.closed.action)}</span><div class="small muted">${mmss(r.t.closed - r.t.detected)}</div>` : r.overdue ? `<span class="chip bad">${lateText(r)}</span>` : '<span class="muted small">open</span>'}</td></tr>`; }).join('');
   return h + `<div class="split"><div class="tbl-wrap">${rows ? `<table class="tbl"><thead><tr><th>When</th><th>What</th><th>Guard</th><th>Answered</th><th>On scene</th><th>Verdict</th><th>Closed</th></tr></thead><tbody>${rows}</tbody></table>` : emptyState('siren', 'No alerts in this period', 'When the system raises an alert, the nearest guard is sent and the times appear here. Run a drill to try it.')}</div>${side}</div>`;
 };
@@ -372,7 +376,7 @@ function camCards() {
   const hot = new Set(consoleList().map((i) => i.cam));
   return `<div class="ccards">${S.cams.map((c) => { const [t, cls] = camState(c), bad = c.state === 'offline' || c.state === 'tamper', zn = (c.zones || []).length + (c.lines || []).length, g = guardsFor(c.name);
     return `<a class="ccard${bad ? ' bad' : ''}${hot.has(c.id) ? ' hot' : ''}" href="${can('cameras') ? '#zones/' + esc(c.id) : '#camera/' + esc(c.id)}">${vid(c.id)}
-      <span class="tl ${bad ? 'b' : ''}"><i></i>${bad ? esc(t).toUpperCase() : c.state === 'connecting' ? 'CONNECTING' : 'LIVE'}</span><span class="tr">${c.role === 'desk' ? 'Desk watch' : zn ? plural(zn, 'zone') : 'No zones yet'}</span>
+      <span class="tl ${bad ? 'b' : ''}"><i></i>${bad ? esc(t).toUpperCase() : c.state === 'connecting' ? (/learning/i.test(c.text || '') ? 'LEARNING' : 'CONNECTING') : 'LIVE'}</span><span class="tr">${c.role === 'desk' ? 'Desk watch' : zn ? plural(zn, 'zone') : 'No zones yet'}</span>
       <span class="bt"><b class="ellip">${esc(c.name)}</b><small class="ellip">${c.role === 'desk' ? esc(c.operator || 'Desk') : g.length ? 'Covered by ' + esc(g.map((x) => x.name).join(', ')) : 'No guard covers this camera'} · <span class="${cls === 'ok' ? '' : 'w'}">${esc(t)}</span></small></span></a>`; }).join('')}</div>
     <div class="row-flex" style="margin:4px 0 6px"><span class="small muted">Click a camera to draw its zones. <a href="javascript:void 0" onclick="CAMTBL=!CAMTBL;rerender()">${CAMTBL ? 'Hide' : 'Show'} the detail table</a></span></div>${CAMTBL ? setupCamsTable() : ''}`;
 }
@@ -430,7 +434,7 @@ function setupAlerts() {
 }
 function setupRoles() {
   const rows = [['Administrator', 'Runs the system: site, accounts, alert delivery, cameras, zones, guards, playbooks, Staff Watch for every desk, plus everything an operator does'], ['Control-room operator', 'Watches the cameras, confirms or rejects alerts, sends guards, alerts the police, opens cases and reads the evidence log. Answers their own Staff Watch nudges'], ['Security guard', 'Phone app only: gets the alert, presses On my way and I\u2019m there, then says Real or Normal from the scene']];
-  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:240px">Role</th><th>Can do</th></tr></thead><tbody>${rows.map((r) => `<tr><td><b>${r[0]}</b></td><td class="muted">${r[1]}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:34%">Role</th><th>Can do</th></tr></thead><tbody>${rows.map((r) => `<tr><td><b>${r[0]}</b></td><td class="muted">${r[1]}</td></tr>`).join('')}</tbody></table></div>`;
 }
 async function reloadUsers() { USERS = await api('/api/users'); if (!Array.isArray(USERS)) USERS = []; rerender(); }
 async function setUser(id, o) { const r = await post('/api/users/' + id, o); toast(r.error || 'Saved'); reloadUsers(); }
@@ -567,8 +571,8 @@ PAGES.sim = function () {
 };
 function simFaults() {
   return `${S.cams.length && can('dispatch') ? `<div class="card pad" style="margin-bottom:var(--gap)"><div class="section-t">Response drill</div><p class="small muted" style="margin-bottom:10px">Raises a test alert on a camera. The nearest guard gets it on their phone like a real one, and the times are measured on the Response page.</p>
-    <div class="row-flex"><select id="drillCam" style="flex:1">${S.cams.filter((c) => c.role !== 'desk').map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><button class="btn primary" onclick="simDrill()">${ic('siren')}Start drill</button></div></div>` : ''}<div class="card pad"><div class="section-t">Fault injection on a live camera</div><p class="small muted" style="margin-bottom:10px">Cuts the video for 8 seconds. The camera must go offline and raise an alert within about 3 seconds.</p>
-    ${S.cams.length && can('settings') ? `<div class="row-flex"><select id="faultCam" style="flex:1">${S.cams.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><button class="btn" onclick="simFault()">Cut video</button></div>` : '<p class="small muted">Needs a camera and an administrator.</p>'}</div>`;
+    <div class="row-flex"><select id="drillCam" aria-label="Camera for the drill" style="flex:1">${S.cams.filter((c) => c.role !== 'desk').map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><button class="btn primary" onclick="simDrill()">${ic('siren')}Start drill</button></div></div>` : ''}<div class="card pad"><div class="section-t">Fault injection on a live camera</div><p class="small muted" style="margin-bottom:10px">Cuts the video for 8 seconds. The camera must go offline and raise an alert within about 3 seconds.</p>
+    ${S.cams.length && can('settings') ? `<div class="row-flex"><select id="faultCam" aria-label="Camera to cut" style="flex:1">${S.cams.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><button class="btn" onclick="simFault()">Cut video</button></div>` : '<p class="small muted">Needs a camera and an administrator.</p>'}</div>`;
 }
 function simDemo() {
   if (!can('dispatch')) return '';

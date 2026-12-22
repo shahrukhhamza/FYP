@@ -1,9 +1,10 @@
-fastapi
-uvicorn
-python-multipart
-opencv-python-headless
-ultralytics
+# tested together in December 2026; the upper limits stop a future release from breaking the app
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+python-multipart>=0.0.9
+opencv-python-headless>=4.8,<5
+ultralytics>=8.3,<9
 numpy<2
-httpx
-psycopg[binary]>=3.1
+httpx>=0.27,<1
+psycopg[binary]>=3.1,<4
 lap>=0.5.12

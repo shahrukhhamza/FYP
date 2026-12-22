@@ -21,7 +21,7 @@ async function load() {
   const r = await fetch('/api/state');
   if (r.status === 401) { $('app').innerHTML = '<div class="card pad"><b>Please sign in</b><p class="muted small" style="margin:6px 0 12px">Sign in once in the full app on this phone, then come back.</p><a class="btn primary" href="/">Open the app</a></div>'; return; }
   const s = await r.json(), site = await (await fetch('/api/site')).json(), st = await (await fetch('/api/staffwatch')).json();
-  const pend = s.incidents.filter((i) => i.status === 'pending_confirm'), conf = s.incidents.filter((i) => (i.status === 'confirmed' || i.status === 'escalating') && Date.now() / 1000 - i.t < 86400);
+  const pend = s.incidents.filter((i) => i.status === 'pending_confirm' && !(i.response && i.response.closed)), conf = s.incidents.filter((i) => (i.status === 'confirmed' || i.status === 'escalating') && Date.now() / 1000 - i.t < 86400);
   const off = s.cams.filter((c) => c.state === 'offline' || c.state === 'tamper'), desksBad = (st.desks || []).filter((d) => d.state !== 'attentive' && d.state !== 'starting');
   const calm = !pend.length && !conf.length && !off.length;
   $('app').innerHTML = `<div class="row-flex"><b class="grow">${esc(s.site)}</b><span class="chip">${esc(s.profile_label)}</span></div>

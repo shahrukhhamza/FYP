@@ -25,7 +25,7 @@ The server checks the role on every request, not only in the menu, so hiding a b
 - At least 12 characters, with a lowercase letter, an uppercase letter, a number and a symbol.
 - No common words (password, qwerty, admin, camguard ...), not containing the username, no character repeated 4 times in a row.
 - The page shows a live strength bar and checklist while typing; the server enforces the same rules.
-- 5 wrong passwords lock the account for 5 minutes. Sessions last 8 hours, use an HttpOnly SameSite cookie, and are signed (HMAC).
+- 5 wrong passwords from one device make that device wait 5 minutes, so a stranger cannot lock the real person out. 50 in a row on one account lock it. Changing a password signs out every other device. Sessions last 12 hours and renew while the page is in use, use an HttpOnly SameSite cookie, and are signed (HMAC).
 - The last active administrator cannot be removed or demoted.
 - Every sign-in, failed sign-in, logout, password change and user change is written to the hash-chained evidence vault (`data/vault.jsonl`). The vault now survives restarts.
 
@@ -164,3 +164,9 @@ Put clips and a `labels.csv` in a folder (see `tools/labels.example.csv`) and ru
     python tools/score_clips.py clips/labels.csv --user sara --password "..."
 
 It replays each clip through the real pipeline and writes `score_report.md`: events caught, missed and false alarms, with recall and precision per type. This is the table for the report and the panel.
+
+## If something looks wrong
+- **Red "No connection to CamGuard" bar:** the page lost the CamGuard computer. The screen is not up to date. Check that `python app.py` is running. Guards use the radio until it goes away.
+- **Everyone is asked to sign in after an update:** normal once, after the December 2026 security update.
+- **Keyboard in the console:** R = real incident, N = normal activity. Both ask before anything happens.
+- **A camera comes back by itself:** its offline alert closes on its own if no guard had been on the way.
