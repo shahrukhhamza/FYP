@@ -196,7 +196,7 @@ function summary(r) {
   if (r.kind === 'account') return `${cap(d.action || '')}${d.user ? ' · ' + d.user : ''}${d.guard ? ' · ' + d.guard : ''}${d.by ? ' (by ' + d.by + ')' : ''}`;
   if (r.kind === 'incident') return `Alert #${d.id} opened: ${d.title || ''}${d.snapshot_sha256 ? ' · snapshot hashed' : ''}`;
   if (r.kind === 'clip') return `Clip for #${d.incident}: ${d.frames} frames, hash ${String(d.sha256).slice(0, 12)}`;
-  if (r.kind === 'escalation') return `#${d.incident} ${d.to ? d.to + ' via ' + d.via + ': ' : ''}${d.result}`;
+  if (r.kind === 'escalation') return `#${d.incident} ${d.to ? d.to + (d.via ? ' via ' + d.via : '') + ': ' : ''}${d.result}`;
   if (r.kind === 'police') return `Police alert for #${d.incident} by ${d.confirmed_by} (${d.result})`;
   if (r.kind === 'unmask') return `Faces unmasked on #${d.incident} by ${d.by}: ${d.reason}`;
   if (r.kind === 'case') return `Case #${d.incident} ${d.action} by ${d.by}`;

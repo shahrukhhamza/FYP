@@ -1256,6 +1256,7 @@ def response_close(iid: int, action: str = Form(""), note: str = Form(""), u=Dep
     if not r["verdict"]: return JSONResponse({"error": "Say first whether it was real or normal"}, 400)
     if not action.strip(): return JSONResponse({"error": "Say what was done"}, 400)
     if not resp.close(r, action.strip()[:80], note.strip()[:500], who(u)): return {"ok": True, "result": "already closed"}
+    if HUBS.get(iid): HUBS[iid].acked.setdefault(iid, who(u))      # it is over: stop calling the next person
     inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Under control, closed by {who(u)}: {action.strip()[:80]}{'. ' + note.strip()[:200] if note.strip() else ''}"})
     vault.add("response", {"incident": iid, "stage": "closed", "by": u["username"], "action": action.strip()[:80]})
     cs = cases()
