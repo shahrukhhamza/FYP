@@ -82,12 +82,13 @@ def run_one(frames, mode, rng):
 
 def benchmark(clip_paths, trials=6, seed=7, progress=None):
     rng = random.Random(seed); np.random.seed(seed)
-    frames = []
-    for p in clip_paths: frames += load(p)
-    if len(frames) < 40: return {"error": "Need a sample clip of at least 20 seconds to run the benchmark."}
+    # each test stays inside one clip when it is long enough: jumping to another camera's picture is not normal video
+    every = [load(p) for p in clip_paths]; joined = [f for c in every for f in c]
+    clips = [c for c in every if len(c) >= WARM + CLEAN1 + FAULT + CLEAN2] or ([joined] if len(joined) >= 40 else [])
+    if not clips: return {"error": "Need a sample clip of at least 20 seconds to run the benchmark."}
     rows = []
     for k, mode in enumerate(SCENARIOS):
-        res = [run_one(frames, mode, rng) for _ in range(trials)]
+        res = [run_one(rng.choice(clips), mode, rng) for _ in range(trials)]
         pos = mode not in ("none", "noise")
         caught = sum(1 for r in res if r[0] is not None); bcaught = sum(1 for r in res if r[2] is not None)
         lat = [r[0] for r in res if r[0] is not None]
@@ -102,7 +103,7 @@ def benchmark(clip_paths, trials=6, seed=7, progress=None):
                "baseline_recall": round(100 * sum(r["baseline_caught"] for r in pos) / n, 1),
                "camguard_false": sum(r["camguard_false"] for r in rows), "baseline_false": sum(r["baseline_false"] for r in rows),
                "frames_per_trial": WARM + CLEAN1 + FAULT + CLEAN2}
-    summary["load"] = load_test(frames)
+    summary["load"] = load_test(clips[0])
     return {"rows": rows, "summary": summary, "seed": seed, "t": time.time()}
 
 

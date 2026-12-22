@@ -348,6 +348,9 @@ function readyNav() { if (!isAdmin()) return null; if (Date.now() - readyNavT > 
 function sbItem(href, icon, label, on, badge, hot) {
   return `<a href="${href}" aria-label="${label}${badge ? `, ${badge}` : ''}" class="sbi${on ? ' on' : ''}"${on ? ' aria-current="page"' : ''}>${ic(icon)}<span class="l">${label}</span>${badge ? `<span class="cnt${hot ? ' hot' : ''}">${badge}</span>` : ''}</a>`;
 }
+/* write only when the text really changed (innerHTML never reads back exactly as written). Re-drawing on every update
+   swapped the button between mouse down and mouse up, and that click was lost. */
+function setHtml(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 function nav() {
   if (!ME) return;
   const n = consoleList().length, app = curApp(), key = '#' + parts().join('/'), k = app ? app.k : parts()[0] === 'home' ? 'home' : '';
@@ -366,18 +369,19 @@ function nav() {
     ${A.settings ? sbItem(A.settings.go, 'gear', 'Settings', k === 'settings') + setSubs : ''}
     <button class="sbi" onclick="theme()">${ic('moon')}<span class="l">Light or dark</span></button>
     <button class="sbme" id="meBtn" onclick="acctMenu(event)" aria-haspopup="true" aria-label="Switch profile or sign out">${avatar(ME.full_name)}<span class="grow" style="min-width:0"><b class="ellip">${esc(ME.full_name)}</b><small>${esc((ROLES[ME.role] || ME.role))}</small></span>${ic('updown')}</button>`;
-  if ($('sb').innerHTML !== sb) $('sb').innerHTML = sb;
+  setHtml($('sb'), sb);
   const menu = app && app.menu.length > 1 && k !== 'settings' ? app.menu : [];
   const sel = menu.find((m) => m[1] === key) || menu.find((m) => key.startsWith(m[1])) || menu[0];
   const title = app ? (k === 'settings' && A.settings ? ((A.settings.menu.find((m) => m[1] === key) || A.settings.menu.find((m) => key.startsWith(m[1])) || ['Settings'])[0]) : app.n) : parts()[0] === 'account' ? 'My account' : 'Home';
   const pb = `<span class="pcr">${esc(S && S.site || 'CamGuard')}</span><span class="psl">/</span><b class="pti">${k === 'settings' ? 'Settings / ' : ''}${esc(title)}</b>
     <nav class="ptabs" aria-label="Section">${menu.map(([l, r]) => `<a href="${r}" class="${sel && sel[1] === r ? 'on' : ''}">${l}</a>`).join('')}</nav><span class="grow"></span>
     ${n ? `<a class="palert" href="#live"><i></i>${plural(n, 'open alert')}</a>` : '<span class="pok"><i></i>All clear</span>'}
-    <a class="pbell${n ? ' hot' : ''}" href="#live" title="Open the console">${ic('bell')}</a><span class="pclock"><b id="pClock" class="tnum">${hhmm(Date.now() / 1000)}</b><small>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small></span>`;
-  if ($('pbar').innerHTML !== pb) $('pbar').innerHTML = pb;
-  document.title = (n ? `(${n}) ` : '') + 'CamGuard AI';
+    <a class="pbell${n ? ' hot' : ''}" href="#live" title="Open the console">${ic('bell')}</a><span class="pclock"><b id="pClock" class="tnum"></b><small>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small></span>`;
+  setHtml($('pbar'), pb);
+  document.title = (n ? `(${n}) ` : '') + 'CamGuard AI'; tickClock();
 }
-setInterval(() => { const e = $('pClock'); if (e) e.textContent = hhmm(Date.now() / 1000); }, 15000);
+function tickClock() { const e = $('pClock'), t = hhmm(Date.now() / 1000); if (e && e.textContent !== t) e.textContent = t; }
+setInterval(tickClock, 5000);
 async function route() {
   if (!ME) return;
   const p = parts(), key = p.join('/');
@@ -560,7 +564,7 @@ function homeStats() {
   const day = inc.filter((i) => now - i.t < 86400), prevDay = inc.filter((i) => now - i.t >= 86400 && now - i.t < 172800);
   const scene = inc.filter((i) => i.response && i.response.t && i.response.t.on_scene).map((i) => [i.t, i.response.t.on_scene - i.response.t.detected]);
   const avgScene = scene.length ? scene.reduce((a, x) => a + x[1], 0) / scene.length : null;
-  const decided = inc.filter((i) => verdictOf(i)), normal = decided.filter((i) => verdictOf(i)[1] === 'ok');
+  const decided = inc.filter((i) => verdictOf(i) && !i.drill && i.kind !== 'drill'), normal = decided.filter((i) => verdictOf(i)[1] === 'ok');
   const fa = decided.length ? Math.round(100 * normal.length / decided.length) : null;
   const online = S.cams.filter((c) => c.state !== 'offline').length;
   return { day: day.length, dayDelta: day.length - prevDay.length, dayVals: buckets(now - 86400, 10800, 8), avgScene, sceneVals: scene.slice(-8).map((x) => x[1]), fa, faVals: [0, 1, 2, 3, 4, 5, 6].map((d) => { const x = decided.filter((i) => i.t < now - (6 - d) * 86400); return x.length ? 100 * x.filter((i) => verdictOf(i)[1] === 'ok').length / x.length : 0; }), online, total: S.cams.length };
