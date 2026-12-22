@@ -2,7 +2,7 @@
 Real camera / video input, real detectors, a person confirms before anyone is called, tamper-evident evidence.
 Run:  python3 -m pip install -r requirements.txt   then   python3 app.py   and open http://localhost:8000
 A camera source can be: 0 (webcam), an rtsp:// or http:// stream URL, or a video file (uploaded or a path)."""
-import asyncio, base64, hashlib, itertools, json, os, shutil, threading, time, uuid
+import asyncio, base64, hashlib, itertools, json, os, re, shutil, threading, time, uuid
 from collections import deque
 import cv2, httpx, numpy as np
 from fastapi import FastAPI, File, UploadFile, Form, Depends, Request, Response, HTTPException
@@ -17,7 +17,8 @@ from camguard.vault import Vault, verify_files
 from camguard.weapon import WeaponPlugin
 from camguard.auth import Auth, ROLES, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
-from camguard.activity import SceneWatch
+from camguard.activity import SceneWatch, far_people
+from camguard.fight import FightModel, FightWatch
 from camguard import store
 from camguard import playbook as pbmod, escalation as escmod, cases as casemod, simulator, vision, response as resp
 
@@ -34,6 +35,7 @@ verifier = Verifier()
 weapon = WeaponPlugin()
 cams, events = {}, deque(maxlen=300)
 ANALYSE_FPS = 5.0
+fight_model = FightModel()
 # Real CCTV: ask ffmpeg for RTSP over TCP (no broken frames on Wi-Fi) and give up on a dead camera after 5 s.
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;5000000")
 
@@ -210,7 +212,7 @@ def sha(b): return hashlib.sha256(b).hexdigest()
 class Cam:
     def __init__(self, name, source, cid=None, cfg=None):
         cfg = cfg or {}
-        self.id = cid or uuid.uuid4().hex[:6]; self.name = name; self.source = source
+        self.id = cid or uuid.uuid4().hex[:6]; self.name = name; self.source = source; self.demo = bool(cfg.get("demo"))
         self.role = cfg.get("role", "scene"); self.operator = cfg.get("operator", "")
         self.zones = cfg.get("zones", []); self.lines = cfg.get("lines", []); self.key_areas = cfg.get("key_areas", [])
         self.is_file = isinstance(source, str) and os.path.isfile(source)
@@ -220,7 +222,7 @@ class Cam:
         self.checks = {"tamper": "ok", "frozen": "ok", "loop": "ok", "time": "ok", "key_areas": "ok"}
         self.last_ok = None; self.offline_open = False; self.n = 0; self.stop = False
         self.weapon_seen = 0; self.hu_seen = 0; self.hu = deque(maxlen=10); self.weapon_found = []
-        self.pose = self.det = None; self.people = []; self.alert_until = 0
+        self.pose = self.det = None; self.people = []; self.far = []; self.names = ({}, {}); self.crowd = 0; self.fight = FightWatch(fight_model); self.alert_until = 0
         self.ring = deque(maxlen=int(PRE_S * ANALYSE_FPS)); self.recording = {}   # incident id -> frames being collected
         self.drift0 = None; self.drift = 0.0; self.last_health = time.time(); self.started = time.time()
         threading.Thread(target=self.run, daemon=True).start()
@@ -270,7 +272,7 @@ class Cam:
             else: self.time_check(cap, now)
             self.raw = fr
             if now < nxt: continue
-            nxt = now + 1.0 / ANALYSE_FPS
+            nxt = max(nxt + 1.0 / ANALYSE_FPS, now - 1.0 / ANALYSE_FPS)      # keeps the average rate even when frames arrive unevenly
             try: self.analyse(fr, now)
             except Exception as e:
                 self.status = {"state": "warn", "text": f"Analysis error: {type(e).__name__}", "metrics": {}}
@@ -362,10 +364,13 @@ class Cam:
                 if sig[0]: self.raise_incident(sig[0], fr)
             bags = []
             if self.det and self.n % 4 == 0:
-                r = self.det.track(fr, persist=True, imgsz=480, conf=0.35, verbose=False, classes=[24, 26, 28])[0]
+                r = self.det.track(fr, persist=True, imgsz=480, conf=0.35, verbose=False, classes=[0, 24, 26, 28])[0]
+                seen = []
                 if r.boxes is not None and r.boxes.id is not None:
-                    bags = list(zip(r.boxes.id.int().cpu().tolist(), r.boxes.xyxy.cpu().numpy().tolist(), r.boxes.cls.int().cpu().tolist()))
-            found = self.scene.step(self.people, bags if (self.det and self.n % 4 == 0) else None, fr.shape[1], fr.shape[0], self.zones, self.lines, now)
+                    seen = list(zip(r.boxes.id.int().cpu().tolist(), r.boxes.xyxy.cpu().numpy().tolist(), r.boxes.cls.int().cpu().tolist()))
+                bags = [s for s in seen if s[2] != 0]; self.far = [s[:2] for s in seen if s[2] == 0]
+            everyone = far_people(self.people, self.far, self.names); self.crowd = len(everyone)
+            found = self.scene.step(everyone, bags if (self.det and self.n % 4 == 0) else None, fr.shape[1], fr.shape[0], self.zones, self.lines, now, fight_rule=not self.fight.on)
             for f in found:
                 inc = verifier.new("suspicious", f"{self.name}: {f['title']}", f["level"], self.id,
                                    f"{f['title']}. Seen by the {f['rule']} rule on {self.name}.")
@@ -373,6 +378,11 @@ class Cam:
                 self.raise_incident(inc, fr)
                 if f["rule"] in ("fight", "climb"):          # a fight or climb next to a weapon signal raises the robbery grade
                     verifier.signal("posture", self.id)
+        if self.fight.on and self.fight.step(fr, self.crowd, now):
+            inc = verifier.new("suspicious", f"{self.name}: Possible fight", "likely", self.id,
+                               f"Possible fight. The fight model was {int(self.fight.score * 100)}% sure on {self.name}. A person must check the video.")
+            inc["rule"] = "fight"; self.alert_until = now + 4
+            self.raise_incident(inc, fr); verifier.signal("posture", self.id)
         marks += self.scene.marks
         if now < self.alert_until and state == "ok": state, text = "warn", "Suspicious activity"
         if now - self.hu_seen < 3 and state == "ok": state, text = "warn", "Possible hands up"
@@ -437,6 +447,7 @@ class Cam:
 
     def raise_incident(self, inc, frame):
         inc["cam_name"] = self.name; inc["title"] = inc["title"].replace(self.id, self.name)
+        if self.demo: inc["drill"] = True                    # labelled as a drill everywhere, never counted as a real event
         if inc["kind"] in ("camera_tamper", "video_fake", "camera_offline", "staff"):
             same = next((i for i in list(verifier.incidents.values()) if i is not inc and i["status"] == "pending_confirm"
                          and i["title"] == inc["title"]), None)
@@ -554,8 +565,14 @@ async def check(file: UploadFile = File(...), u=Depends(need("check"))):
 
 
 # ---------- cameras ----------
+def hide_password(src):
+    """rtsp://user:secret@host -> rtsp://user:****@host. Also covers addresses that carry the password as a parameter."""
+    src = re.sub(r"(://[^/@:]*:)[^/]*@", r"\1****@", str(src))
+    return re.sub(r"(?i)((?:password|passwd|pwd|pass)=)[^&\s_]+", r"\1****", src)
+
+
 def cam_json(c):
-    j = {"id": c.id, "name": c.name, "source": "uploaded clip" if c.is_file else str(c.source), "is_file": c.is_file,
+    j = {"id": c.id, "name": c.name, "source": "uploaded clip" if c.is_file else hide_password(c.source), "is_file": c.is_file, "demo": c.demo,
          "role": c.role, "operator": c.operator, "zones": c.zones, "lines": c.lines, "key_areas": c.key_areas,
          "checks": c.checks, "drift_s": round(c.drift, 1), **c.status}
     if c.role == "desk": j["desk"] = c.desk.view(time.time())
@@ -565,7 +582,7 @@ def cam_json(c):
 CAMS_PATH = f"{DATA}/cameras.json"
 
 
-def save_cams(): jsave(CAMS_PATH, [c.cfg() for c in cams.values()])
+def save_cams(): jsave(CAMS_PATH, [c.cfg() for c in list(cams.values()) if not c.demo])       # the demo camera is gone after a restart
 
 
 def load_cams():
@@ -605,6 +622,11 @@ async def cam_config(cid: str, request: Request, u=Depends(need("cameras"))):
     if "name" in j and str(j["name"]).strip():
         old = c.name; c.name = str(j["name"]).strip()[:60]
         if old != c.name and old in HEALTH: HEALTH[c.name] = HEALTH.pop(old)
+    src = str(j.get("source") or "").strip()
+    if src and not c.is_file:                            # a new address or password; the camera thread picks it up when it reconnects
+        if "****" in src: return JSONResponse({"error": "Type the full address with the real password, not the hidden one"}, 400)
+        if not (src.isdigit() or src.startswith(SOURCE_OK)): return JSONResponse({"error": "The address must start with rtsp:// or http://"}, 400)
+        c.source = src
     if j.get("role") in ("scene", "desk"): c.role = j["role"]
     if "operator" in j: c.operator = str(j["operator"]).strip()[:40]
     if "zones" in j: c.zones = shapes(j["zones"], ("restricted", "curfew", "loiter", "entry", "desk"), 3)
@@ -683,7 +705,7 @@ def readiness(u=Depends(need("view"))):
         item("tg", "Telegram alerts are connected", bool(s.get("token") and s.get("chat")), "Real alerts reach a phone even without the app open.", "#setup/site", "want"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
-        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in ("yolov8n.pt", "yolov8n-pose.pt", "weapon.pt")), "The weights folder needs yolov8n.pt (people and objects), yolov8n-pose.pt (body pose) and weapon.pt.", "", "want"),
+        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in ("yolov8n.pt", "yolov8n-pose.pt", "weapon.pt", "fight.pt")), "The weights folder needs yolov8n.pt (people and objects), yolov8n-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
     ]
     need_left = [i for i in out if not i["ok"] and i["level"] == "need"]
     return {"items": out, "ready": not need_left, "missing": len(need_left), "done": sum(1 for i in out if i["ok"]), "total": len(out)}
@@ -694,7 +716,7 @@ def config_export(u=Depends(need("settings"))):
     """Everything that makes this site this site (cameras, zones, guards, limits) in one file. No video, no passwords."""
     s = settings()
     return JSONResponse({"kind": "camguard-setup", "version": 1, "exported": time.time(), "site": {k: v for k, v in s.items() if k not in ("token", "chat")},
-                         "cameras": [c.cfg() for c in cams.values() if not c.is_file], "guards": guards()},
+                         "cameras": [{**c.cfg(), "source": hide_password(c.source)} for c in cams.values() if not c.is_file], "guards": guards()},
                         headers={"Content-Disposition": 'attachment; filename="camguard-setup.json"'})
 
 
@@ -706,11 +728,11 @@ async def config_import(request: Request, u=Depends(need("settings"))):
     s.update(add); jsave(SET_PATH, s)
     n = 0
     for cj in j.get("cameras") or []:
-        if any(str(c.source) == str(cj.get("source")) for c in cams.values()): continue
+        if any(hide_password(c.source) == hide_password(cj.get("source")) for c in cams.values()): continue
         c = Cam(str(cj.get("name") or f"Camera {len(cams) + 1}")[:60], str(cj["source"]), None, cj); cams[c.id] = c; n += 1
     if isinstance(j.get("guards"), list) and j["guards"]: jsave(GUARDS_PATH, [g for g in j["guards"] if isinstance(g, dict) and g.get("name")])
     save_cams(); vault.add("config", {"action": "setup imported", "cameras_added": n, "by": u["username"]})
-    return {"ok": True, "cameras_added": n}
+    return {"ok": True, "cameras_added": n, "need_password": sum("****" in str(cj.get("source")) for cj in j.get("cameras") or [])}
 
 
 # ---------- site map: a floor plan or site photo with camera pins ----------
@@ -1186,6 +1208,27 @@ def drill(cam: str = Form(""), u=Depends(need("dispatch"))):
     inc["drill"] = True
     c.raise_incident(inc, c.raw)
     return {"ok": True, "id": inc["id"]}
+
+DEMO_CLIP = f"{BASE}/samples/demo/fight_demo.mp4"
+
+
+@app.post("/api/sim/demo")
+def demo(on: str = Form("1"), u=Depends(need("dispatch"))):
+    """Panel demo: plays a CCTV clip as a camera. The detection is real; only the video source is a recording."""
+    for c in [c for c in list(cams.values()) if c.demo]: cams.pop(c.id, None); c.stop = True
+    if on != "1": return {"ok": True}
+    if not os.path.isfile(DEMO_CLIP): return JSONResponse({"error": "The demo clip is missing: samples/demo/fight_demo.mp4"}, 400)
+    c = Cam("Demo camera", DEMO_CLIP, cfg={"demo": True}); cams[c.id] = c
+    event(c.name, f"Demo started by {who(u)}")
+    return {"ok": True, "id": c.id}
+
+
+@app.get("/api/accuracy")
+def accuracy(u=Depends(need("view"))):
+    """Test results saved when the fight model was trained. Shown as they are, or as missing."""
+    m = jload(f"{BASE}/training/results/metrics.json", None)
+    return {"fight": m, "loaded": fight_model.net is not None}
+
 
 @app.post("/api/incident/{iid}/{action}")
 def decide(iid: int, action: str, u=Depends(need("decide")), reason: str = Form("")):

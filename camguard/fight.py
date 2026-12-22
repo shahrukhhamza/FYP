@@ -1,0 +1,67 @@
+"""Fight detection with a trained video model (weights/fight.pt, made by training/train_fight.py).
+
+The model looks at about two seconds of movement, not one picture. It runs about once a second and only while two or
+more people are in view. One window over the alarm level is not enough: two of the last three must agree.
+All cameras share one model and one worker thread, so the video never waits for it. If the file is missing, the
+older arm-movement rule in activity.py stays in charge."""
+import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+import cv2
+import numpy as np
+from .vision import BASE, MODEL_ERR
+
+MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.22803, 0.22145, 0.216989), np.float32)
+AGAIN_S = 20                    # a fight that stops for this long and starts again is a new alert
+
+
+class FightModel:
+    def __init__(self, path=None):
+        self.net = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight")
+        path = path or f"{BASE}/weights/fight.pt"
+        if not os.path.isfile(path): MODEL_ERR["fight.pt"] = "weight file missing"; return
+        try:
+            import torch
+            from torchvision.models.video import s3d
+            c = torch.load(path, map_location="cpu", weights_only=True)
+            net = s3d(weights=None); net.classifier[1] = torch.nn.Conv3d(1024, 2, kernel_size=1)
+            net.load_state_dict({k: v.float() if v.is_floating_point() else v for k, v in c["state"].items()})
+            self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+            self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
+            self.torch, self.net = torch, net.eval().to(self.dev); MODEL_ERR.pop("fight.pt", None)
+        except Exception as e: MODEL_ERR["fight.pt"] = type(e).__name__
+
+    def score(self, frames):
+        """0..1: how much this window of BGR frames looks like a fight."""
+        pick = [frames[i] for i in np.linspace(0, len(frames) - 1, self.frames).round().astype(int)]
+        x = (np.stack(pick)[..., ::-1].astype(np.float32) / 255 - MEAN) / STD
+        with self.torch.inference_mode():
+            return float(self.net(self.torch.from_numpy(x.transpose(3, 0, 1, 2)[None].copy()).to(self.dev)).softmax(1)[0, 1])
+
+
+class FightWatch:
+    """One per camera: keeps the last two seconds and decides when to raise the alert."""
+    def __init__(self, model):
+        self.m = model; self.buf = deque(); self.votes = deque(maxlen=3); self.job = None
+        self.next = 0.0; self.crowd = -99.0; self.last_hit = -99.0; self.score = 0.0
+
+    @property
+    def on(self): return self.m.net is not None
+
+    def step(self, frame, people, now):
+        """people: how many are in view now. Returns True once when a fight starts."""
+        if self.buf and now - self.buf[-1][0] > 1.0: self.buf.clear(); self.votes.clear()      # the video had a gap
+        self.buf.append((now, cv2.resize(frame, (self.m.size, self.m.size), interpolation=cv2.INTER_AREA)))
+        while now - self.buf[0][0] > self.m.seconds: self.buf.popleft()
+        if people >= 2: self.crowd = now
+        start = False
+        if self.job is not None and self.job.done():
+            try: self.score = self.job.result()
+            except Exception as e: self.score = 0.0; MODEL_ERR["fight.pt"] = type(e).__name__
+            self.job = None; self.votes.append(self.score >= self.m.level)
+            if sum(self.votes) >= 2:
+                start = now - self.last_hit > AGAIN_S; self.last_hit = now
+        if now - self.crowd > 2.0: self.votes.clear(); self.score = 0.0
+        elif self.job is None and now >= self.next and now - self.buf[0][0] >= self.m.seconds * .8:
+            self.next = now + 1.0; self.job = self.m.pool.submit(self.m.score, [f for _, f in self.buf])
+        return start

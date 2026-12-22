@@ -114,7 +114,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 2. **Edit zones** for each camera: gate line, restricted areas, after-hours areas, key areas for tamper detection.
 3. Add one desk camera for Staff Watch, and the guards with their phone accounts.
 4. **Setup, Go-live check** lists what is still missing, with a link to fix each item.
-5. **Download setup** saves cameras, zones, guards and limits in one file (no video, no passwords) to restore on another laptop.
+5. **Download setup** saves cameras, zones, guards and limits in one file (no video; camera passwords are hidden, so type them again with Change address) to restore on another laptop.
 
 ### Scoring real clips
 

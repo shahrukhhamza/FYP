@@ -23,9 +23,18 @@ PAGES.camera = function (id) {
     ${c.role === 'desk' && c.desk ? `<div class="banner ${c.desk.state === 'attentive' ? 'ok' : c.desk.state === 'starting' ? 'info' : 'warn'}">${ic('desk')}<span>Staff Watch desk for <b>${esc(c.operator || 'no operator set')}</b>: ${esc(c.desk.label)} for ${dur(c.desk.for_s)}</span></div>` : ''}
     <div class="card"><div class="card-h"><h2>Alerts from this camera</h2></div><div class="q">${incs.length ? incs.slice(0, 8).map((i) => queueItem(i)).join('') : '<div class="item muted">None so far.</div>'}</div></div></div>`;
   return crumb('#live', 'Command Center') + `<div class="top"><div><h1>${esc(c.name)}</h1><div class="sub">${c.role === 'desk' ? 'Desk camera (Staff Watch)' : 'Scene camera'} · ${esc(c.source)}</div></div><span class="chip ${cls}"><span class="d"></span>${esc(t)}</span>
-    <div class="acts">${can('cameras') ? `<a class="btn" href="#zones/${esc(c.id)}">${ic('map')}Zones and areas</a><button class="btn danger" onclick="removeCamera('${esc(c.id)}')">Remove</button>` : ''}</div></div>
+    <div class="acts">${can('cameras') ? `<a class="btn" href="#zones/${esc(c.id)}">${ic('map')}Zones and areas</a>${c.is_file ? '' : `<button class="btn" onclick="cameraAddress('${esc(c.id)}')">Change address</button>`}<button class="btn danger" onclick="removeCamera('${esc(c.id)}')">Remove</button>` : ''}</div></div>
     <div class="split">${main}${side}</div>`;
 };
+async function cameraAddress(id) {
+  const c = S.cams.find((x) => x.id === id);
+  dialog(`<h2>Change camera address</h2><p class="lead">Use this when the camera's password or IP address changes, or after restoring a setup file. The saved password is never shown.</p>
+    <p class="small muted">Now: ${esc(c.source)}</p><label class="field"><span>New address</span><input name="source" placeholder="rtsp://user:password@192.168.1.20/stream" required autocomplete="off"></label><div class="err" id="dErr"></div>
+    <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">Save address</button></div>`, async (f) => {
+    const r = await postJSON(`/api/camera/${id}/config`, { source: f.get('source') }); if (r.error) return r.error;
+    toast('Address saved. The camera reconnects in a few seconds.'); await refreshState(); rerender();
+  });
+}
 function addCamera(role) {
   const ops = (window.PEOPLE || []).map((p) => `<option value="${esc(p.full_name)}">${esc(p.full_name)} (${esc(p.username)})</option>`).join('');
   dialog(`<h2>Add a camera</h2><p class="lead">A scene camera watches a place. A desk camera faces a control-room operator for Staff Watch.</p>
@@ -304,7 +313,7 @@ function setupGolive() {
 async function importSetup(file) {
   if (!file) return; let j; try { j = JSON.parse(await file.text()); } catch (e) { return toast('That file could not be read'); }
   const r = await postJSON('/api/config/import', j); if (r.error) return toast(r.error);
-  toast(`Setup restored. ${r.cameras_added} camera${r.cameras_added === 1 ? '' : 's'} added.`); SITE = null; READY = null; await refreshState(); location.reload();
+  toast(`Setup restored. ${r.cameras_added} camera${r.cameras_added === 1 ? '' : 's'} added.${r.need_password ? ' Open each camera and use Change address to type its password.' : ''}`); SITE = null; READY = null; await refreshState(); location.reload();
 }
 const sec = (t, sub) => `<div style="margin:26px 0 10px"><h2 style="font-size:17px;font-weight:800">${t}</h2>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
 function setupPeopleAll() {
@@ -508,10 +517,12 @@ async function saveZones() {
 
 /* ---------- Simulator and benchmark (UI10) ---------- */
 let SIM = null, simT = null;
-ONROUTE.sim = () => { SIM = null; const load = async () => { if (parts()[0] !== 'sim') return; SIM = await api('/api/sim'); rerender(); clearTimeout(simT); if (SIM.running) simT = setTimeout(load, 1200); }; load(); };
+let ACC = null;
+ONROUTE.sim = () => { SIM = null; if (!ACC) api('/api/accuracy').then((r) => { ACC = r; rerender(); }); const load = async () => { if (parts()[0] !== 'sim') return; SIM = await api('/api/sim'); rerender(); clearTimeout(simT); if (SIM.running) simT = setTimeout(load, 1200); }; load(); };
 PAGES.sim = function () {
-  let h = `<div class="top"><div><h1>Simulator and benchmark</h1><div class="sub">Builds test videos with a known fault at a known second, runs CamGuard and a simple baseline on them, and measures who catches what, how fast, and the false alarms.</div></div>
+  let h = `<div class="top"><div><h1>Drills and accuracy</h1><div class="sub">Show the system working, practise a response, and see how often each detection is right.</div></div>
     <div class="acts">${can('settings') ? `<button class="btn primary" onclick="simRun()" ${SIM && SIM.running ? 'disabled' : ''}>${ic('play')}${SIM && SIM.running ? 'Running...' : 'Run benchmark'}</button>` : ''}</div></div>`;
+  h += simDemo() + fightAccuracy();
   if (!SIM) return h + '<div class="skeleton" style="height:260px"></div>';
   if (SIM.running) h += `<div class="card pad" style="margin-bottom:var(--gap)"><div class="row-flex small"><span class="grow">Running scenarios...</span><b>${Math.round(SIM.progress * 100)}%</b></div><div class="meter" style="margin-top:8px"><i style="width:${SIM.progress * 100}%;background:var(--accent)"></i></div></div>`;
   if (SIM.error) h += `<div class="banner bad" style="margin-bottom:var(--gap)">${esc(SIM.error)}</div>`;
@@ -519,7 +530,7 @@ PAGES.sim = function () {
   if (!L) h += `<div class="card">${emptyState('lab', 'No benchmark yet', 'Runs on the recorded clips added as cameras (or the bundled sample clips). Takes about half a minute.')}</div>`;
   else {
     const s = L.summary;
-    h += `<div class="stats" style="margin-bottom:var(--gap)"><div class="stat"><div class="l">CamGuard caught</div><div class="n" style="color:var(--ok)">${s.camguard_recall}%</div><div class="s">of injected faults</div></div><div class="stat"><div class="l">Baseline caught</div><div class="n">${s.baseline_recall}%</div><div class="s">one-frame rules, no learning</div></div>
+    h += `<div class="section-t" style="margin:22px 0 10px">Camera tampering and faults</div><div class="stats" style="margin-bottom:var(--gap)"><div class="stat"><div class="l">CamGuard caught</div><div class="n" style="color:var(--ok)">${s.camguard_recall}%</div><div class="s">of injected faults</div></div><div class="stat"><div class="l">Baseline caught</div><div class="n">${s.baseline_recall}%</div><div class="s">one-frame rules, no learning</div></div>
       <div class="stat"><div class="l">False alarms</div><div class="n">${s.camguard_false}</div><div class="s">baseline ${s.baseline_false}</div></div><div class="stat"><div class="l">Cameras per CPU core</div><div class="n">${s.load.cameras_at_5fps}</div><div class="s">${s.load.ms_per_frame} ms per frame at 5 fps</div></div></div>
       <div class="split"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Scenario</th><th>Trials</th><th>CamGuard</th><th>Baseline</th><th>Time to alarm</th><th>False alarms</th></tr></thead><tbody>${L.rows.map((r) => `<tr><td><b>${esc(r.name)}</b></td><td class="tnum">${r.trials}</td>
         <td>${r.fault ? `<span class="chip ${r.camguard_caught === r.trials ? 'ok' : 'warn'}">${r.camguard_caught}/${r.trials}</span>` : '<span class="muted">—</span>'}</td><td>${r.fault ? `<span class="chip ${r.baseline_caught === r.trials ? 'ok' : r.baseline_caught ? 'warn' : 'bad'}">${r.baseline_caught}/${r.trials}</span>` : '<span class="muted">—</span>'}</td>
@@ -533,6 +544,23 @@ function simFaults() {
   return `${S.cams.length && can('dispatch') ? `<div class="card pad" style="margin-bottom:var(--gap)"><div class="section-t">Response drill</div><p class="small muted" style="margin-bottom:10px">Raises a test alert on a camera. The nearest guard gets it on their phone like a real one, and the times are measured on the Response page.</p>
     <div class="row-flex"><select id="drillCam" style="flex:1">${S.cams.filter((c) => c.role !== 'desk').map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><button class="btn primary" onclick="simDrill()">${ic('siren')}Start drill</button></div></div>` : ''}<div class="card pad"><div class="section-t">Fault injection on a live camera</div><p class="small muted" style="margin-bottom:10px">Cuts the video for 8 seconds. The camera must go offline and raise an alert within about 3 seconds.</p>
     ${S.cams.length && can('settings') ? `<div class="row-flex"><select id="faultCam" style="flex:1">${S.cams.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><button class="btn" onclick="simFault()">Cut video</button></div>` : '<p class="small muted">Needs a camera and an administrator.</p>'}</div>`;
+}
+function simDemo() {
+  if (!can('dispatch')) return '';
+  const c = S.cams.find((x) => x.demo);
+  return `<div class="card pad" style="margin-bottom:var(--gap)"><div class="row-flex" style="gap:16px;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div class="section-t">Show a demo</div>
+    <p class="small muted" style="margin:0">${c ? 'The demo camera is playing. When the fight starts, the alert opens in the console and the guard on shift is called.' : 'Plays a recorded CCTV fight as a camera. The system detects it by itself, raises the alert and calls the guard on shift. Have the guard page open on a phone first.'}</p></div>
+    ${c ? `<a class="btn primary" href="#live">Open the console</a><button class="btn" onclick="demoRun(0)">Stop the demo</button>` : `<button class="btn primary" onclick="demoRun(1)">${ic('play')}Start the demo</button>`}</div></div>`;
+}
+async function demoRun(on) { const r = await post('/api/sim/demo', { on }); if (r.error) return toast(r.error); await refreshState(); if (on) location.hash = '#live'; else rerender(); }
+function fightAccuracy() {
+  const m = ACC && ACC.fight; if (!m) return '';
+  const pc = (x) => x == null ? '—' : Math.round(x * 100) + '%', t = m.test_surv, w = m.test_rlvs;
+  const row = (n, r) => r ? `<tr><td><b>${n}</b></td><td class="tnum">${r.clips}</td><td class="tnum">${pc(r.accuracy)}</td><td class="tnum">${r.tp} of ${r.tp + r.fn}</td><td class="tnum">${r.fp} of ${r.fp + r.tn}</td></tr>` : '';
+  return `<div class="section-t" style="margin:22px 0 10px">Fight detection</div>${ACC.loaded ? '' : '<div class="banner bad" style="margin-bottom:var(--gap)">The fight model file is not loaded, so the older arm-movement rule is running. These results are for the model.</div>'}
+    <div class="stats" style="margin-bottom:var(--gap)"><div class="stat"><div class="l">Right on CCTV clips</div><div class="n">${pc(t.accuracy)}</div><div class="s">${t.clips} clips it never saw in training</div></div><div class="stat"><div class="l">Fights found</div><div class="n">${pc(t.recall)}</div><div class="s">${t.tp} of ${t.tp + t.fn}</div></div><div class="stat"><div class="l">False alarms</div><div class="n">${pc(t.false_alarm_rate)}</div><div class="s">${t.fp} of ${t.fp + t.tn} normal clips</div></div><div class="stat"><div class="l">Trained on</div><div class="n">${(m.counts.train).toLocaleString()}</div><div class="s">video clips</div></div></div>
+    <div class="tbl-wrap" style="margin-bottom:var(--gap)"><table class="tbl"><thead><tr><th>Test clips</th><th>Clips</th><th>Right</th><th>Fights found</th><th>False alarms</th></tr></thead><tbody>${row('CCTV cameras', t)}${row('Phone and web videos', w)}</tbody></table></div>
+    <p class="small muted" style="margin:0 0 var(--gap)">Each result is for one two-second clip. Our own cameras can give different numbers, so test on site clips before relying on it. A person always checks before action is taken.</p>`;
 }
 async function simDrill() { const r = await post('/api/sim/drill', { cam: $('drillCam').value }); if (r.error) return toast(r.error); toast('Drill started. The guard has been alerted.'); await refreshState(); location.hash = '#incident/' + r.id; }
 async function simRun() { const r = await post('/api/sim/run', { trials: 5 }); if (r.error) return toast(r.error); toast('Benchmark started'); ONROUTE.sim(); }

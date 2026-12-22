@@ -6,7 +6,7 @@ Zones and lines are drawn per camera in Setup, in 0..1 units of the picture, so 
   loiter      someone who stays inside longer than loiter_s is reported
   entry       two different people entering within 3 s is reported as possible tailgating
   boundary    (a line along the top of a wall or fence) a person whose hips or knees rise above it is climbing
-Fights: two people close together with fast arm movement for about 2 s.
+Fights: the trained model in fight.py. Without its file: two people close together with fast arm movement for about 2 s.
 Unattended object: a bag, backpack or suitcase that stays still with nobody near it for unattended_s.
 
 Every rule reports at most once per person per zone (or once per object), so one event never floods the queue.
@@ -17,12 +17,44 @@ import numpy as np
 from .vision import in_poly, line_y_at, in_window
 
 DEFAULTS = {"loiter_s": 60, "unattended_s": 60, "fight_s": 2.0, "tailgate_s": 3.0}
+FAR_S = 20
 BAGS = {24: "backpack", 26: "handbag", 28: "suitcase"}
 TITLE = {"restricted": "Person in restricted area", "curfew": "Person in area after hours", "loiter": "Loitering",
          "entry": "Possible tailgating", "climb": "Climbing a wall or fence", "fight": "Possible fight",
          "unattended": "Unattended bag"}
 LEVEL = {"restricted": "likely", "curfew": "likely", "loiter": "possible", "entry": "possible", "climb": "likely",
          "fight": "likely", "unattended": "likely"}
+
+
+def far_people(near, far, names):
+    """Adds the people the pose model missed, usually because they are far from the camera.
+    near: (id, box, keypoints) from the pose model; far: (id, box) from the person detector. Keypoints are None for added people.
+    names: two dicts kept per camera. They give a person one id in both models, so nobody is reported twice."""
+    by_pose, by_det = names
+    if len(by_pose) + len(by_det) > 5000: by_pose.clear(); by_det.clear()
+    out, extra = [], []
+    match = {}
+    for d, b in far:
+        best = max(near, key=lambda p: _overlap(p[1], b), default=None)
+        if best is not None and _overlap(best[1], b) > 0.5: match[best[0]] = d
+        else: extra.append((d, b))
+    for p, b, kp in near:
+        d = match.get(p)
+        if p not in by_pose: by_pose[p] = by_det.get(d, f"p{p}")
+        if d is not None: by_det.setdefault(d, by_pose[p])
+        out.append((by_pose[p], b, kp))
+    used = {i for i, _, _ in out}
+    for d, b in extra:
+        n = by_det.setdefault(d, f"d{d}")
+        if n not in used: out.append((n, b, None))
+    return out
+
+
+def _overlap(a, b):
+    """Shared area divided by the smaller box: 1.0 when one box is inside the other."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0: return 0.0
+    return w * h / max(1.0, min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])))
 
 
 class SceneWatch:
@@ -34,16 +66,18 @@ class SceneWatch:
         self.entries = defaultdict(deque)            # zone id -> deque of (t, track) entering
         self.inside_prev = defaultdict(set)
         self.wrists = defaultdict(lambda: deque(maxlen=8))   # track -> (t, wrist points)
+        self.zone_hit = {}                           # zone id -> last time anyone was inside
         self.fight_since = None
         self.climb_since = {}
         self.bags = {}                               # track -> {"pos", "since", "still_since"}
         self.marks = []                              # boxes to draw for the last frame
 
-    def step(self, people, bags, w, h, zones, lines, now, clock=None):
+    def step(self, people, bags, w, h, zones, lines, now, clock=None, fight_rule=True):
         """people: list of (track_id, box, kp); bags: list of (track_id, box, cls), or None when bags were not looked for this frame. Returns list of findings."""
         clock = clock or time.strftime("%H:%M")
         out, self.marks = [], []
         feet = {tid: ((b[0] + b[2]) / 2 / w, b[3] / h) for tid, b, _ in people}
+        far = {tid for tid, _, kp in people if kp is None}
         for z in zones:
             zt, zid, pts = z.get("type"), z.get("id"), z.get("pts", [])
             if zt not in ("restricted", "curfew", "loiter", "entry"): continue
@@ -53,7 +87,11 @@ class SceneWatch:
             for tid in list(self.first_seen[zid]):
                 if tid not in inside: del self.first_seen[zid][tid]
             if zt in ("restricted", "curfew") and active:
-                for tid in inside: out += self._once(zt, zid, tid, f"{TITLE[zt]}: {z.get('name', zt)}")
+                for tid in sorted(inside, key=str):
+                    # a far person can get a new id from the tracker, so far people share one report per zone until it is quiet for FAR_S
+                    if tid in far and now - self.zone_hit.get(zid, -1e9) < FAR_S: self.reported.add((zt, zid, tid))
+                    out += self._once(zt, zid, tid, f"{TITLE[zt]}: {z.get('name', zt)}")
+                if inside: self.zone_hit[zid] = now
             if zt == "loiter":
                 lim = float(z.get("seconds") or self.cfg["loiter_s"])
                 for tid in inside:
@@ -61,7 +99,7 @@ class SceneWatch:
                         out += self._once("loiter", zid, tid, f"Loitering for over {int(lim)} s: {z.get('name', 'zone')}")
             if zt == "entry":
                 q = self.entries[zid]
-                for tid in inside - self.inside_prev[zid]: q.append((now, tid))
+                for tid in inside - self.inside_prev[zid] - far: q.append((now, tid))      # counting pairs needs steady ids
                 while q and now - q[0][0] > self.cfg["tailgate_s"]: q.popleft()
                 if len({t for _, t in q}) >= 2:
                     out += self._once("entry", zid, f"{int(now // 10)}", f"Two people entered together: {z.get('name', 'entry')}")
@@ -81,7 +119,7 @@ class SceneWatch:
                     if now - self.climb_since[key] >= 1.0:
                         out += self._once("climb", ln.get("id"), tid, f"Climbing over {ln.get('name', 'the boundary')}"); self.marks.append(b)
                 else: self.climb_since.pop(key, None)
-        out += self._fight(people, now)
+        if fight_rule: out += self._fight(people, now)          # off when the trained fight model is loaded
         if bags is not None: out += self._unattended(people, bags, w, h, now)
         return out
 

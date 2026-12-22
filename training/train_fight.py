@@ -73,21 +73,27 @@ def get_rlvs(root):
 
 def read_windows(job):
     """Up to n windows of 16 frames (as JPEG) spread over the clip, and a small picture code to find near-copies."""
-    path, n = job
+    path, n = job; cv2.setNumThreads(1)
     v = cv2.VideoCapture(path); fps = v.get(cv2.CAP_PROP_FPS) or 25; fps = fps if 5 <= fps <= 120 else 25
-    fr = []
-    while len(fr) < fps * 8:
-        ok, f = v.read()
-        if not ok: break
-        fr.append(cv2.resize(f, (SIDE, SIDE), interpolation=cv2.INTER_AREA))
+    total = 0
+    while total < fps * 8 and v.grab(): total += 1
     v.release()
-    if len(fr) < 8: return None
-    span = min(len(fr), int(round(fps * SECONDS))); n = 1 if len(fr) < span * 1.3 else n
-    wins = []
-    for s in np.linspace(0, len(fr) - span, n).astype(int):
-        wins.append([cv2.imencode(".jpg", fr[i], [cv2.IMWRITE_JPEG_QUALITY, 88])[1] for i in np.linspace(s, s + span - 1, FRAMES).round().astype(int)])
-    g = cv2.resize(cv2.cvtColor(np.mean(fr[::5], axis=0).astype(np.uint8), cv2.COLOR_BGR2GRAY), (9, 8), interpolation=cv2.INTER_AREA)
-    return wins, (g[:, 1:] > g[:, :-1]).flatten()
+    if total < 8: return None
+    span = min(total, int(round(fps * SECONDS))); n = 1 if total < span * 1.3 else n
+    want = [np.linspace(s, s + span - 1, FRAMES).round().astype(int) for s in np.linspace(0, total - span, n).astype(int)]
+    need = {int(i) for w in want for i in w}; jpg = {}; tiny = []; last = None
+    v = cv2.VideoCapture(path)
+    for i in range(total):                       # only the frames that are used get converted and resized
+        if not v.grab(): break
+        if i not in need: continue
+        ok, f = v.retrieve()
+        if not ok: continue
+        f = cv2.resize(f, (SIDE, SIDE), interpolation=cv2.INTER_AREA); last = jpg[i] = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 88])[1]
+        tiny.append(cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (9, 8), interpolation=cv2.INTER_AREA).astype(np.float32))
+    v.release()
+    if len(jpg) < 8: return None
+    g = np.mean(tiny, axis=0)
+    return [[jpg.get(int(i), last) for i in w] for w in want], (g[:, 1:] > g[:, :-1]).flatten()
 
 
 def group_copies(items, codes, limit=8):
@@ -177,7 +183,11 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"; print("device", dev, torch.cuda.get_device_name() if dev == "cuda" else "", flush=True)
     items = get_surv(a.data) + ([] if a.smoke else get_rlvs(a.data))
     t0 = time.time()
-    with ProcessPoolExecutor(os.cpu_count()) as ex: got = list(ex.map(read_windows, [(i["path"], 3) for i in items], chunksize=8))
+    got = []
+    with ProcessPoolExecutor(os.cpu_count()) as ex:
+        for g in ex.map(read_windows, [(i["path"], 3) for i in items], chunksize=8):
+            got.append(g)
+            if len(got) % 200 == 0: print(f"  read {len(got)}/{len(items)} clips, {time.time() - t0:.0f} s", flush=True)
     codes = []; keep = []
     for i, g in zip(items, got):
         if g: i["wins"] = g[0]; keep.append(i); codes.append(g[1])
