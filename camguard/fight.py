@@ -13,7 +13,7 @@ from .vision import BASE, MODEL_ERR
 
 MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.22803, 0.22145, 0.216989), np.float32)
 GAP_S = 3.0                     # a busy computer often pauses for about a second; that must not wipe what was already seen
-MIN_PICS = 5                    # with fewer pictures in the two seconds there is no movement to judge
+HOLE_S = 0.9                    # two seconds with a longer hole look like a sudden jump, so they are not judged
 AGAIN_S = 20                    # a fight that stops for this long and starts again is a new alert
 
 
@@ -50,6 +50,10 @@ class FightWatch:
     @property
     def on(self): return self.m.net is not None
 
+    def smooth(self):
+        t = [x for x, _ in self.buf]
+        return max((b - a for a, b in zip(t, t[1:])), default=9) <= HOLE_S
+
     def step(self, frame, people, now):
         """people: how many are in view now. Returns True once when a fight starts."""
         if self.buf and now - self.buf[-1][0] > GAP_S: self.buf.clear(); self.votes.clear()    # the video stopped for a while: start again
@@ -64,6 +68,6 @@ class FightWatch:
             if sum(self.votes) >= 2:
                 start = now - self.last_hit > AGAIN_S; self.last_hit = now
         if now - self.crowd > 2.0: self.votes.clear(); self.score = 0.0
-        elif self.job is None and now >= self.next and len(self.buf) >= MIN_PICS and now - self.buf[0][0] >= self.m.seconds * .8:
+        elif self.job is None and now >= self.next and now - self.buf[0][0] >= self.m.seconds * .8 and self.smooth():
             self.next = now + 1.0; self.job = self.m.pool.submit(self.m.score, [f for _, f in self.buf])
         return start

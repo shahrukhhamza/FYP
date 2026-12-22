@@ -138,7 +138,8 @@ def metrics(incidents, since=0):
     def avg(key_from, key_to):
         xs = [r["t"][key_to] - r["t"][key_from] for _, r in rs if key_from in r["t"] and key_to in r["t"]]
         return round(sum(xs) / len(xs), 1) if xs else None
-    decided = [r for _, r in rs if r["verdict"]]
+    is_drill = lambda i: bool(i.get("drill")) or i.get("kind") == "drill"
+    decided = [r for i, r in rs if r["verdict"] and not is_drill(i)]          # drills measure speed; they say nothing about false alarms
     real = [r for r in decided if r["verdict"]["real"]]
     on_time = [r for _, r in rs if "on_scene" in r["t"] and "dispatched" in r["t"]]
     on_time_ok = [r for r in on_time if r["t"]["on_scene"] - r["t"]["dispatched"] <= r["sla"]["scene"]]
@@ -160,7 +161,7 @@ def metrics(incidents, since=0):
     for s in guards.values():
         s["avg_ack"] = round(s["ack_total"] / s["answered"], 1) if s["answered"] else None
         s["avg_scene"] = round(s["scene_total"] / s["scene_n"], 1) if s["scene_n"] else None
-    return {"total": len(rs), "open": sum(1 for i, r in rs if active(i)), "decided": len(decided), "real": len(real),
+    return {"total": len(rs), "drills": sum(1 for i, _ in rs if is_drill(i)), "open": sum(1 for i, r in rs if active(i)), "decided": len(decided), "real": len(real),
             "false": len(decided) - len(real), "avg_dispatch": avg("detected", "dispatched"), "avg_ack": avg("dispatched", "acknowledged"),
             "avg_scene": avg("dispatched", "on_scene"), "avg_verdict": avg("detected", "verdict"), "avg_close": avg("detected", "closed"),
             "on_time_pct": round(100 * len(on_time_ok) / len(on_time), 1) if on_time else None,

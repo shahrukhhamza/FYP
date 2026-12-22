@@ -270,7 +270,7 @@ PAGES.response = function () {
   if (!RESP) return h + '<div class="skeleton" style="height:260px"></div>';
   const m = RESP.metrics, t = (x) => (x == null ? '—' : mmss(x));
   h += `<div class="stats" style="margin-bottom:var(--gap)">
-    <div class="stat"><div class="l">Alerts handled</div><div class="n">${m.total}</div><div class="s">${m.open} still open</div></div>
+    <div class="stat"><div class="l">Alerts handled</div><div class="n">${m.total}</div><div class="s">${m.open} still open${m.drills ? ` · ${plural(m.drills, 'drill')}` : ''}</div></div>
     <div class="stat"><div class="l">Real incidents</div><div class="n" style="color:var(--bad)">${m.real}</div><div class="s">${m.false} normal activity${m.decided ? ` · ${Math.round(100 * m.false / m.decided)}% false alarms` : ''}</div></div>
     <div class="stat"><div class="l">Guard sent after</div><div class="n">${t(m.avg_dispatch)}</div><div class="s">from detection (automatic)</div></div>
     <div class="stat"><div class="l">Guard answered in</div><div class="n">${t(m.avg_ack)}</div><div class="s">average</div></div>

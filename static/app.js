@@ -693,10 +693,12 @@ function setCols(n) { wallCols = n; try { localStorage.cg_cols = n; } catch (e) 
 /* ---------- Incident detail: response tracker, verdict, guard, checklist, replay (UI3) ---------- */
 LIVE.add('incident');
 let PB = null, OLD = null;          // OLD: a finished alert, fetched in full when its page is opened
-ONROUTE.incident = async (id) => { const i = S && S.incidents.find((x) => String(x.id) === id); if (i) seen(i); if (!i || i.slim) { OLD = await api('/api/incident/' + id); rerender(); } if (!PB) { const p = await api('/api/playbooks'); PB = Array.isArray(p) ? p : []; rerender(); } };
+let OLDJOB = '';
+async function loadOld(id) { if (OLDJOB === id) return; OLDJOB = id; OLD = await api('/api/incident/' + id); OLDJOB = ''; rerender(); }      // also when an alert is closed while its page is open
+ONROUTE.incident = async (id) => { const i = S && S.incidents.find((x) => String(x.id) === id); if (i) seen(i); if (!i || i.slim) await loadOld(id); if (!PB) { const p = await api('/api/playbooks'); PB = Array.isArray(p) ? p : []; rerender(); } };
 PAGES.incident = function (id) {
   let i = S.incidents.find((x) => String(x.id) === id);
-  if (!i || i.slim) { if (OLD && String(OLD.id) === id) i = OLD; else if (!OLD || !OLD.error) return crumb('#response', 'Alerts') + '<div class="skeleton" style="height:320px"></div>'; }
+  if (!i || i.slim) { if (OLD && String(OLD.id) === id) i = OLD; else if (!OLD || !OLD.error) { loadOld(id); return crumb('#response', 'Alerts') + '<div class="skeleton" style="height:320px"></div>'; } }
   if (!i) return crumb('#live', 'Home') + `<div class="card">${emptyState('inbox', 'Alert not found', 'There is no alert with this number.')}</div>`;
   if (!SEEN.has(alarmKey(i))) setTimeout(() => seen(i));
   const [lt, lc] = lvl(i.level), [kt, ki] = kind(i.kind), cam = camById(i.cam), r = i.response, v = verdictOf(i), late = lateText(r);
