@@ -762,7 +762,7 @@ def readiness(u=Depends(need("view"))):
     s = settings(); cl = list(cams.values()); scene = [c for c in cl if c.role == "scene" and not c.is_file]; desk = [c for c in cl if c.role == "desk"]
     gs = guards()
     def item(key, title, ok, detail, fix="", level="need"): return {"key": key, "title": title, "ok": bool(ok), "detail": detail, "fix": fix, "level": level}
-    live_ok = [c for c in cl if c.status.get("state") not in ("offline", "connecting")]
+    live_ok = [c for c in cl if c.status.get("state") != "offline" and c.last_ok]      # a camera still learning its normal view does work
     zoned = [c for c in scene if c.zones or c.lines]
     out = [
         item("profile", "Site type is set to Hostel" if s["profile"] == "hostel" else f"Site type is {PROFILES.get(s['profile'], {}).get('label', s['profile'])}", s["profile"] == "hostel" or s["profile"] != "control_room", "The site type sets the starting limits for loitering and bags." , "#setup/site", "want"),
