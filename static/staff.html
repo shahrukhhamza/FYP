@@ -107,6 +107,9 @@
   .gkv .v{font-size:13px;color:var(--ink2);text-align:right;max-width:58%;margin-left:auto} .gkv .tx{flex:none}
   .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:50}
   .sheet form{width:100%;max-width:520px;background:var(--surface);border-radius:22px 22px 0 0;padding:18px 16px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow:auto}
+  .gprof{display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:8px 12px;border:0;border-radius:14px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+  .gprof b{display:block;font-size:15px} .gprof small{color:var(--ink2);font-size:12.5px} .gprof svg{width:20px;height:20px;margin-left:auto;flex:none} .gprof.cur{box-shadow:inset 0 0 0 1.5px var(--accent);cursor:default}
+  .gwho{display:flex;align-items:center;gap:12px;flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
   .sheet h3{margin:0;font-size:19px;font-weight:800}
   .flash{animation:fl 1s 3} @keyframes fl{50%{box-shadow:0 0 0 6px var(--bad)}}
   .gside{display:none}
@@ -190,20 +193,39 @@ function beep(n = 3) {
   } catch (e) { /* no audio */ }
   if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 600]);
 }
+let clocks = [];
 async function boot() {
+  clearInterval(timer); clearInterval(beepT); clocks.forEach(clearInterval); clocks = [];      // signed out: nothing may redraw the sign-in form while someone types
   const m = await (await fetch('/api/me')).json();
   ME = m.user;
   if (!ME) {
-    $('app').innerHTML = `<div class="gmain" style="padding-top:40px;max-width:420px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">${LOGO}<b style="font-size:18px">CamGuard guard app</b></div><form class="gcard gpad" onsubmit="login();return false" style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:20px;font-weight:800;margin:0">Sign in</h2><p class="small muted" style="margin:0">Use the guard account the administrator gave you.</p>
+    T = null; sig = ''; PHONE = null; PLINK = ''; $('sheet').innerHTML = '';
+    const list = await profiles();
+    $('app').innerHTML = `<div class="gmain" style="padding-top:40px;max-width:420px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">${LOGO}<b style="font-size:18px">CamGuard guard app</b></div><form class="gcard gpad" onsubmit="login();return false" style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:20px;font-weight:800;margin:0">Sign in</h2><p class="small muted" style="margin:0">Use the account the administrator gave you.</p>${list.length ? list.map(profBtn).join('') + '<p class="small muted" style="margin:0">Or sign in to another account</p>' : ''}
       <label class="field"><span>Username</span><input id="u" autocomplete="username"></label><label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password"></label><div class="err" id="e"></div><button class="gbig">Sign in</button></form></div>`;
     if (PV.page) { $('u').value = 'ali'; $('p').value = 'preview'; }
     return;
   }
-  load(); clearInterval(timer); timer = setInterval(load, 2000);
-  loadPhone(); setInterval(() => { if (TAB === 'me' || PLINK) loadPhone(); }, 3000);
-  setInterval(() => document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = mmss(Date.now() / 1000 - +e.dataset.since); }), 1000);
+  load(); timer = setInterval(load, 2000);
+  loadPhone(); clocks.push(setInterval(() => { if (TAB === 'me' || PLINK) loadPhone(); }, 3000), setInterval(() => document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = mmss(Date.now() / 1000 - +e.dataset.since); }), 1000));
 }
-async function login() { const r = await fetch('/api/login', { method: 'POST', body: fd({ username: $('u').value, password: $('p').value }) }); if (!r.ok) { $('e').textContent = (await r.json()).error; return; } boot(); }
+/* ---------- profiles: the accounts already signed in on this device ---------- */
+async function profiles() { try { const r = await (await fetch('/api/accounts')).json(); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+const profBtn = (a) => `<button type="button" class="gprof ${a.current ? 'cur' : ''}" ${a.current ? 'aria-current="true"' : `onclick="switchTo(${a.id})"`}><span class="gav">${esc(initials(a.full_name))}</span><span style="min-width:0"><b>${esc(a.full_name)}</b><small>${esc(a.role_label)}</small></span>${svg(a.current ? 'check' : 'swap')}</button>`;
+async function profileSheet() {
+  const list = await profiles();
+  $('sheet').innerHTML = `<div class="sheet" data-prof onclick="if(event.target===this)this.parentNode.innerHTML=''"><form onsubmit="login();return false"><h3>Switch profile</h3>${list.map(profBtn).join('')}
+    <details ${list.length < 2 ? 'open' : ''}><summary style="cursor:pointer;font-weight:700;padding:8px 2px">Sign in to another profile</summary><div style="display:flex;flex-direction:column;gap:12px;padding-top:8px"><label class="field"><span>Username</span><input id="u" autocomplete="off" required></label><label class="field"><span>Password</span><input id="p" type="password" autocomplete="off" required></label><div class="err" id="e" role="alert"></div><button class="gbig" style="height:52px;font-size:15px">Sign in and switch</button></div></details>
+    <button type="button" class="gbig ghost" onclick="$('sheet').innerHTML=''">Cancel</button></form></div>`;
+}
+/* the profile decides the page: people who watch cameras go to the full app, guards stay here */
+async function enter() {
+  const m = await (await fetch('/api/me')).json(); try { sessionStorage.removeItem('cg_heard'); } catch (e) { /* private */ }
+  if (m.user && m.user.perms.includes('view')) { location.href = FULL; return; }
+  history.replaceState(null, '', location.pathname); location.reload();
+}
+async function switchTo(id) { const r = await fetch('/api/switch', { method: 'POST', body: fd({ uid: id }) }); if (!r.ok) { toast((await r.json().catch(() => ({}))).error || 'Could not switch. Sign in with the password.'); return; } enter(); }
+async function login() { const r = await fetch('/api/login', { method: 'POST', body: fd({ username: $('u').value, password: $('p').value }) }); if (!r.ok) { $('e').textContent = (await r.json().catch(() => ({}))).error || 'Could not sign in'; return; } enter(); }
 async function logout() { await fetch('/api/logout', { method: 'POST' }); stopLive(); boot(); }
 
 let MISS = 0;
@@ -219,6 +241,7 @@ async function load() {
   T = await r.json(); lost(false);
   const fresh = T.active.filter((i) => !heard.has(i.id));
   if (fresh.length) {
+    if (document.querySelector('[data-prof]')) $('sheet').innerHTML = '';      // an alert comes before switching profiles
     beep(); clearInterval(beepT); beepT = setInterval(() => (T.active.some((i) => i.response.stage === 'dispatched') ? beep(2) : clearInterval(beepT)), 8000);
     if (TAB !== 'now') { location.hash = 'now'; return; }
   }
@@ -241,13 +264,14 @@ function nav() {
     ${T.guard ? `<div class="duty"><small>My status</small>${seg()}</div>` : ''}
     <a href="#" onclick="theme();return false">${svg(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}Light or dark</a>
     ${T.role !== 'guard' ? `<a href="${FULL}">${svg('swap')}Open the full app</a>` : ''}
+    <a href="#" onclick="profileSheet();return false">${svg('swap')}Switch profile</a>
     <a href="#" onclick="logout();return false">${svg('out')}Sign out</a>`;
   return { tabs, side };
 }
 function seg() { return `<div class="gseg">${['On shift', 'On break', 'Off shift'].map((s, n) => `<button class="${status() === s ? 'on s' + n : ''}" onclick="setStatus('${s}')">${s === 'On shift' ? 'On duty' : s === 'On break' ? 'Break' : 'Off'}</button>`).join('')}</div>`; }
 function hdr(title, sub) {
   const g = T.guard || {};
-  return `<div class="gtop"><span class="gav">${esc(initials(T.me))}<i class="${stCls()}"></i></span><div style="flex:1;min-width:0"><b>${esc(title)}</b><small>${esc(sub)}</small></div>
+  return `<div class="gtop"><button class="gwho" onclick="profileSheet()" aria-label="Switch profile" title="Switch profile"><span class="gav">${esc(initials(T.me))}<i class="${stCls()}"></i></span><span style="flex:1;min-width:0"><b>${esc(title)}</b><small>${esc(sub)}</small></span></button>
     ${T.guard ? `<button class="gpill ${stCls()}" onclick="location.hash='me'">${status() === 'On shift' ? 'On duty' : esc(status())}</button>` : ''}</div>`;
 }
 
@@ -421,6 +445,7 @@ PAGE.me = () => {
     <div class="gcard gpad">${kv('pin', 'My area', esc(g.zone || 'Not set'))}${kv('cams', 'My cameras', esc((g.cams || []).join(', ') || 'None'))}${kv('radio', 'Radio', esc(g.radio || 'Not set'))}${kv('clock', 'Shift', esc(g.shift || 'Not set'))}</div>
     <div class="gcard gpad">${kv('phone', 'Control room', tel ? `<a href="tel:${esc(tel)}">${esc(T.duty_phone)}</a>` : 'Not set')}${kv('walk', 'Backup guard', esc(T.backup || 'None on duty'))}${kv(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', 'Light or dark', `<button class="gchip" onclick="theme()">${document.documentElement.dataset.theme === 'dark' ? 'Dark' : 'Light'}</button>`)}</div>
     ${T.role !== 'guard' ? `<a class="gbig ghost" href="${FULL}">${svg('swap')}Open the full app</a>` : ''}
+    <button class="gbig ghost" onclick="profileSheet()">${svg('swap')}Switch profile</button>
     <button class="gbig ghost" style="color:var(--bad)" onclick="logout()">${svg('out')}Sign out</button></div>`;
   return { html, key: JSON.stringify([g, status(), T.backup, PHONE, PLINK, document.documentElement.dataset.theme]) };
 };
