@@ -13,11 +13,12 @@ from camguard import verify as vmod
 from camguard.detector import CameraMonitor, W, H
 from camguard.authenticity import AuthenticityMonitor
 from camguard.verify import Verifier, order_incidents
-from camguard.vault import Vault, verify_files
+from camguard.vault import Vault, verify_files, expired_ids
 from camguard.weapon import WeaponPlugin
 from camguard.auth import Auth, ROLES, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
+from camguard import upkeep
 from camguard.telegram import API as TG_API, GuardBot
 from camguard.fight import FightModel, FightWatch
 from camguard import store
@@ -130,7 +131,7 @@ def settings():
     s.setdefault("token", ""); s.setdefault("chat", ""); s.setdefault("profile", "control_room")
     s.setdefault("site", "Main control room"); s.setdefault("duty_phone", "")
     s.setdefault("staff", {}); s.setdefault("scene", {}); s.setdefault("auto_dispatch", True)
-    s.setdefault("mode", "team"); s.setdefault("onboarded", False)
+    s.setdefault("mode", "team"); s.setdefault("onboarded", False); s.setdefault("keep_days", 0); s.setdefault("watch_url", "")
     return s
 
 
@@ -492,9 +493,9 @@ def finish_clip(iid, rec):
 
 
 def verify_clips():
-    problems = []
+    problems = []; gone = expired_ids(vault)
     for r in vault.records():
-        if r["kind"] != "clip": continue
+        if r["kind"] != "clip" or r["data"]["incident"] in gone: continue
         iid = r["data"]["incident"]; d = f"{CLIPS}/{iid}"; h = hashlib.sha256()
         try:
             for n in range(r["data"]["frames"]): h.update(open(f"{d}/{n:03d}.jpg", "rb").read())
@@ -711,6 +712,8 @@ def readiness(u=Depends(need("view"))):
         item("phones", "Every guard can sign in on a phone", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
         item("tg", "Guards' phones ring when locked", bool(s.get("token") and gs and all(bot.linked(g.get("id")) for g in gs if g.get("username"))), "Connect Telegram here, then each guard links their phone on the guard page, under Me.", "#setup/site", "want"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
+        item("watch", "Someone is told if CamGuard stops", bool(s["watch_url"] and beat.ok), "A switched-off computer cannot warn anyone, so a free outside service does it.", "#setup/site", "want"),
+        item("keep", f"Old videos are deleted after {s['keep_days']} days" if s["keep_days"] else "Old videos are deleted automatically", s["keep_days"], "Pick how many days to keep them. Cases are always kept.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
         item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in ("yolov8n.pt", "yolov8n-pose.pt", "weapon.pt", "fight.pt")), "The weights folder needs yolov8n.pt (people and objects), yolov8n-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
     ]
@@ -722,7 +725,7 @@ def readiness(u=Depends(need("view"))):
 def config_export(u=Depends(need("settings"))):
     """Everything that makes this site this site (cameras, zones, guards, limits) in one file. No video, no passwords."""
     s = settings()
-    return JSONResponse({"kind": "camguard-setup", "version": 1, "exported": time.time(), "site": {k: v for k, v in s.items() if k not in ("token", "chat")},
+    return JSONResponse({"kind": "camguard-setup", "version": 1, "exported": time.time(), "site": {k: v for k, v in s.items() if k not in ("token", "chat", "watch_url")},
                          "cameras": [{**c.cfg(), "source": hide_password(c.source)} for c in cams.values() if not c.is_file], "guards": guards()},
                         headers={"Content-Disposition": 'attachment; filename="camguard-setup.json"'})
 
@@ -731,7 +734,7 @@ def config_export(u=Depends(need("settings"))):
 async def config_import(request: Request, u=Depends(need("settings"))):
     j = await request.json()
     if j.get("kind") != "camguard-setup": return JSONResponse({"error": "This is not a CamGuard setup file."}, 400)
-    s = settings(); add = {k: v for k, v in (j.get("site") or {}).items() if k in ("site", "profile", "duty_phone", "staff", "scene", "auto_dispatch", "mode", "onboarded")}
+    s = settings(); add = {k: v for k, v in (j.get("site") or {}).items() if k in ("site", "profile", "duty_phone", "staff", "scene", "auto_dispatch", "mode", "onboarded", "keep_days")}
     s.update(add); jsave(SET_PATH, s)
     n = 0
     for cj in j.get("cameras") or []:
@@ -1558,7 +1561,7 @@ def test_tg(u=Depends(need("settings"))):
 def get_site(u=Depends(need("view"))):
     s = settings()
     return {"site": s["site"], "profile": s["profile"], "duty_phone": s["duty_phone"], "profiles": PROFILES,
-            "staff": profile_cfg("staff"), "scene": profile_cfg("scene"), "auto_dispatch": s.get("auto_dispatch", True), "mode": s["mode"]}
+            "staff": profile_cfg("staff"), "scene": profile_cfg("scene"), "auto_dispatch": s.get("auto_dispatch", True), "mode": s["mode"], "keep_days": s["keep_days"]}
 
 
 @app.post("/api/site")
@@ -1570,11 +1573,85 @@ async def set_site(request: Request, u=Depends(need("settings"))):
     for k in ("site", "duty_phone"):
         if k in j: s[k] = str(j[k]).strip()[:80]
     if "auto_dispatch" in j: s["auto_dispatch"] = bool(j["auto_dispatch"])
+    if "keep_days" in j:
+        try: s["keep_days"] = max(0, min(3650, int(j["keep_days"] or 0)))
+        except (TypeError, ValueError): return JSONResponse({"error": "Days must be a whole number"}, 400)
     for k in ("staff", "scene"):
         if isinstance(j.get(k), dict): s[k] = {a: float(b) for a, b in j[k].items() if str(b).strip() and float(b) > 0}
     jsave(SET_PATH, s)
+    if "keep_days" in j: _clean_now.set()
     for c in cams.values(): c.desk.cfg.update(profile_cfg("staff")); c.scene.cfg.update(profile_cfg("scene"))
     vault.add("config", {"site": s["site"], "profile": s["profile"], "by": u["username"]}); return get_site(u)
+
+
+# ---------- is CamGuard running, and removing old videos ----------
+def owners_tell(text):
+    """Every administrator phone that asked for warnings, plus the group chat."""
+    for k in list(jload(TG_PATH, {})):
+        if k.startswith("owner:"): bot.tell(k, text)
+    s = settings()
+    if s["token"] and s["chat"]:
+        try: bot.call("sendMessage", chat_id=s["chat"], text=text)
+        except Exception: pass
+
+
+def was_off(t0, t1):
+    f = lambda t: time.strftime("%d %b %H:%M", time.localtime(t))
+    msg = f"CamGuard was off for {upkeep.span(t1 - t0)}, from {f(t0)} to {f(t1)}. Nothing was watched in that time."
+    event("CamGuard", msg, "alert", "system"); owners_tell(f"{settings()['site']}: {msg}")
+
+
+beat = upkeep.Heartbeat(f"{DATA}/alive.json", lambda: settings()["watch_url"], was_off)
+
+
+def clean_old(by="CamGuard (automatic)"):
+    days = settings()["keep_days"]; old = upkeep.expired(list(verifier.incidents.values()), cases(), days)
+    if not old: return 0
+    vault.add("expired", {"incidents": [i["id"] for i in old], "days": days, "by": by})      # logged first: a crash half way must not look like tampering
+    for i in old:
+        upkeep.remove_media(i["id"], SNAP, CLIPS); i["snap"] = None; i["clip"] = 0; i["media_expired"] = time.time()
+        i.setdefault("timeline", []).append({"t": time.time(), "what": f"Photo and clip deleted after {days} day{'s' if days > 1 else ''}"})
+    save_incidents(); event("CamGuard", f"Deleted the photos and clips of {len(old)} old alert{'s' if len(old) > 1 else ''} (over {days} day{'s' if days > 1 else ''})", "info", "system")
+    return len(old)
+
+
+_clean_now = threading.Event()
+
+
+def _cleaner():
+    _clean_now.wait(60)
+    while True:
+        try: clean_old()
+        except Exception as e: print("cleaner:", type(e).__name__, e)
+        _clean_now.clear(); _clean_now.wait(3600)
+
+
+@app.get("/api/upkeep")
+def upkeep_get(days: int = 0, u=Depends(need("settings"))):
+    s = settings(); inc = list(verifier.incidents.values())
+    return {"watch": bool(s["watch_url"]), "watch_ok": beat.ok, "watch_error": beat.error, "keep_days": s["keep_days"],
+            "would_delete": len(upkeep.expired(inc, cases(), days)), "with_media": sum(1 for i in inc if i.get("snap") or i.get("clip")),
+            "bot": bool(s["token"]), "phone": bool(bot.linked(f"owner:{u['id']}"))}
+
+
+@app.post("/api/upkeep/watch")
+def upkeep_watch(url: str = Form(""), off: str = Form(""), u=Depends(need("settings"))):
+    s = settings(); url = url.strip()
+    if off: url = ""
+    elif not re.fullmatch(r"https://[^\s/@]+/\S+", url): return JSONResponse({"error": "Paste the full address. It starts with https://"}, 400)
+    elif not beat.call(url): return JSONResponse({"error": beat.error}, 400)
+    s["watch_url"] = url; jsave(SET_PATH, s)
+    if not url: beat.call()
+    vault.add("config", {"action": "outside watch " + ("on" if url else "off"), "by": u["username"]}); return {"ok": True}
+
+
+@app.post("/api/upkeep/phone")
+def upkeep_phone(off: str = Form(""), u=Depends(need("settings"))):
+    key = f"owner:{u['id']}"
+    if off: bot.unlink(key); return {"ok": True}
+    if not settings()["token"]: return JSONResponse({"error": "Connect Telegram first"}, 400)
+    try: return {"ok": True, "link": bot.link(key)}
+    except Exception as e: return JSONResponse({"error": f"Telegram did not answer: {bot.plain(e)}"}, 502)
 
 
 # ---------- camera health board ----------
@@ -1724,7 +1801,7 @@ def del_user(uid: int, u=Depends(need("users"))):
     if not t: return JSONResponse({"error": "No such user"}, 404)
     if t["id"] == u["id"]: return JSONResponse({"error": "You cannot delete your own account"}, 400)
     if t["role"] == "admin" and auth.active_admins() <= 1: return JSONResponse({"error": "At least one active administrator must remain"}, 400)
-    auth.delete(uid); vault.add("account", {"action": "user deleted", "user": t["username"], "by": u["username"]}); return {"ok": True}
+    auth.delete(uid); bot.unlink(f"owner:{uid}"); vault.add("account", {"action": "user deleted", "user": t["username"], "by": u["username"]}); return {"ok": True}
 
 
 @app.get("/api/audit")
@@ -1747,6 +1824,7 @@ def owner_page(): return FileResponse(f"{BASE}/static/owner.html")
 
 load_incidents()
 load_cams()
+beat.start(); threading.Thread(target=_cleaner, daemon=True).start()
 
 if __name__ == "__main__":
     import uvicorn

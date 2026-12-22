@@ -73,13 +73,18 @@ class Vault:
         return True
 
 
+def expired_ids(vault):
+    """Incidents whose files CamGuard itself removed when their time was up. The log says so, so it is not tampering."""
+    return {i for r in vault.records() if r["kind"] == "expired" for i in r["data"]["incidents"]}
+
+
 def verify_files(vault, data_dir):
     """Clips (here: incident snapshots) are checked against the hash written when the incident opened.
     Returns list of problems: edited or deleted files."""
     import hashlib, os
-    problems = []
+    problems = []; gone = expired_ids(vault)
     for r in vault.records():
-        if r["kind"] == "incident" and r["data"].get("snapshot_sha256"):
+        if r["kind"] == "incident" and r["data"].get("snapshot_sha256") and r["data"]["id"] not in gone:
             path = os.path.join(data_dir, f"incident_{r['data']['id']}.jpg")
             if not os.path.exists(path):
                 problems.append({"incident": r["data"]["id"], "problem": "deleted"})

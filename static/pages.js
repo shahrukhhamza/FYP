@@ -283,10 +283,11 @@ PAGES.response = function () {
 };
 
 /* ---------- Setup (UI4) ---------- */
-let SITE = null, USERS = null;
+let SITE = null, USERS = null, KEEP = null, KLINK = '';
 ONROUTE.setup = async (tab) => {
   SITE = null; USERS = null; READY = null;
   const [s, u] = await Promise.all([api('/api/site'), can('users') ? api('/api/users') : Promise.resolve([])]);
+  if (can('settings')) await loadKeep();
   SITE = s; USERS = Array.isArray(u) ? u : []; rerender();
 };
 const SETUP_TABS = [['golive', 'Get started', 'view'], ['cameras', 'Cameras', 'view'], ['people', 'People', 'view'], ['site', 'Site and alerts', 'view'], ['advanced', 'More', 'view']];
@@ -322,7 +323,7 @@ function setupPeopleAll() {
     (can('users') ? sec('Sign-in accounts', 'Who can open this app. Give each guard an account so they can use the phone app.') + setupAccounts() : '');
 }
 function setupSiteAll() {
-  return setupSite() + (can('settings') ? sec('Alerts to a phone (Telegram)', 'Rings the guard\u2019s own phone, even when it is locked. Free, and needs internet on this computer.') + setupAlerts() : '');
+  return setupSite() + (can('settings') ? sec('Alerts to a phone (Telegram)', 'Rings the guard\u2019s own phone, even when it is locked. Free, and needs internet on this computer.') + setupAlerts() + sec('Running and privacy', 'Know when the system stops, and do not keep videos longer than you need.') + upkeepCards() : '');
 }
 function setupMore() {
   const t = [['staff', 'desk', 'Staff Watch', 'See whether the control-room operators are awake and at their desks.', staffRelevant()], ['cases', 'folder', 'Cases and evidence', 'Confirmed incidents, saved clips and the tamper-proof log.', can('audit')], ['health', 'pulse', 'Camera health', 'Uptime and lens condition of each camera over the last week.', true], ['playbooks', 'flow', 'Playbooks', 'Who is alerted, in what order, for each kind of alert.', !solo()], ['sim', 'lab', 'Practice drills', 'Run a fake alert and watch the guard respond.', true], ['check', 'scan', 'Check a photo or video', 'Find out if a file was edited or faked.', can('check')]].filter((x) => x[4]);
@@ -396,6 +397,29 @@ function setupAccounts() {
       <td><select aria-label="Role of ${esc(u.full_name)}" onchange="setUser(${u.id},{role:this.value})">${opts(u.role)}</select></td><td class="muted small">${u.last_login ? ago(u.last_login) : 'Never'}</td>
       <td>${u.active ? '<span class="chip ok">Active</span>' : '<span class="chip">Disabled</span>'}</td>
       <td><div class="row-flex" style="justify-content:flex-end;gap:6px"><button class="btn small" onclick="setUser(${u.id},{active:'${u.active ? 0 : 1}'})">${u.active ? 'Disable' : 'Enable'}</button><button class="btn small" onclick="resetPw(${u.id})">Reset password</button>${u.id !== ME.id ? `<button class="btn small danger" onclick="deleteUser(${u.id})">Delete</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>`;
+}
+function upkeepCards() {
+  const k = KEEP; if (!k) return '';
+  const watch = `<div class="card pad"><div class="row-flex" style="margin-bottom:6px"><h2 style="font-size:17px;font-weight:800;flex:1">Warn me if CamGuard stops</h2><span class="chip ${k.watch ? (k.watch_ok ? 'ok' : 'bad') : ''}"><span class="d"></span>${k.watch ? (k.watch_ok ? 'Watching' : 'Not reaching it') : 'Not set up'}</span></div>
+    <p class="muted" style="margin-bottom:14px">A computer that is off cannot send a warning. So CamGuard calls a free outside service every minute, and that service warns you when the calls stop.</p>${k.watch && !k.watch_ok ? `<div class="banner bad" style="margin-bottom:14px">${esc(k.watch_error || 'Checking...')}</div>` : ''}
+    ${k.watch ? '<button class="btn danger" type="button" onclick="setWatch(1)">Turn off</button>' : `<form onsubmit="setWatch();return false"><label class="field"><span>Ping address</span><input id="wurl" autocomplete="off" placeholder="https://hc-ping.com/..."></label><button class="btn primary" type="submit">Test and save</button></form>
+    <ol class="small" style="margin:14px 0 0;padding-left:18px;color:var(--ink2);line-height:1.9"><li>Make a free account at healthchecks.io.</li><li>Add a check. Set the period to 1 minute and the grace time to 5 minutes.</li><li>Choose how it should reach you, for example by email.</li><li>Copy its ping address and paste it here.</li></ol>`}
+    ${k.bot ? `<div class="row-flex" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><span class="grow small">${k.phone ? 'Your Telegram is told how long CamGuard was off when it starts again.' : 'Also tell my Telegram how long it was off when it starts again.'}</span>${k.phone ? '<button class="btn small" type="button" onclick="ownerPhone(1)">Turn off</button>' : KLINK ? `<a class="btn small primary" href="${esc(KLINK)}" target="_blank" rel="noopener">Open Telegram</a>` : '<button class="btn small" type="button" onclick="ownerPhone()">Turn on</button>'}</div>` : ''}</div>`;
+  const keep = `<form class="card pad" onsubmit="saveKeep();return false"><h2 style="font-size:17px;font-weight:800;margin-bottom:6px">Delete old videos</h2><p class="muted" style="margin-bottom:14px">Photos and clips of alerts older than this are deleted for good. Anything in a case is kept, and so is the written record of every alert.</p>
+    <label class="field"><span>Keep for how many days</span><input id="kdays" type="number" min="0" max="3650" value="${k.keep_days || ''}" placeholder="Keep everything"><span class="hint">30 is common. Leave empty to keep everything. ${k.with_media} alert${k.with_media === 1 ? ' has' : 's have'} a photo or clip now.</span></label><button class="btn primary" type="submit">Save</button></form>`;
+  return `<div class="cols" style="--min:340px">${watch}${keep}</div>`;
+}
+async function loadKeep() { const k = await api('/api/upkeep'); KEEP = k && !k.error ? k : null; if (KEEP && KEEP.phone) KLINK = ''; }
+async function setWatch(off) { const r = await post('/api/upkeep/watch', off ? { off: 1 } : { url: $('wurl').value }); if (r.error) return toast(r.error); toast(off ? 'Turned off' : 'It works. CamGuard now calls it every minute.'); await loadKeep(); rerender(); }
+async function ownerPhone(off) {
+  const r = await post('/api/upkeep/phone', off ? { off: 1 } : {}); if (r.error) return toast(r.error); KLINK = r.link || ''; await loadKeep(); rerender();
+  for (let n = 0; KLINK && n < 60; n++) { await new Promise((d) => setTimeout(d, 3000)); await loadKeep(); if (KEEP && KEEP.phone) { toast('This phone is linked'); rerender(); } }
+}
+async function saveKeep() {
+  const days = parseInt($('kdays').value, 10) || 0, c = await api('/api/upkeep?days=' + days);
+  const save = async () => { const r = await postJSON('/api/site', { keep_days: days }); if (r.error) return toast(r.error); SITE = r; await loadKeep(); toast(days ? `Saved. Videos are kept for ${days} day${days === 1 ? '' : 's'}.` : 'Saved. Nothing is deleted.'); rerender(); };
+  if (!days || !c.would_delete) return save();
+  dialog(`<h2>Delete old videos?</h2><p class="lead">The photos and clips of ${c.would_delete} alert${c.would_delete === 1 ? '' : 's'} are older than ${days} day${days === 1 ? '' : 's'}. They will be deleted now and cannot be brought back.</p><div class="foot"><button class="btn" type="button" onclick="closeDialog()">Cancel</button><button class="btn danger" type="submit">Delete and save</button></div>`, async () => { closeDialog(); await save(); });
 }
 function setupAlerts() {
   return `<div class="split"><form class="card pad" onsubmit="saveTg();return false"><div class="row-flex" style="margin-bottom:6px"><h2 style="font-size:17px;font-weight:800;flex:1">Telegram</h2><span class="chip ${S.telegram_bot ? 'ok' : ''}"><span class="d"></span>${S.telegram_bot ? 'Connected' : 'Not set up'}</span></div>

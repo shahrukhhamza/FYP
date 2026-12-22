@@ -79,11 +79,12 @@ class GuardBot:
             chat = m["chat"]["id"]; code = m["text"][6:].strip(); g = self.codes.pop(code, None)
             if g and g[1] > time.time():
                 with self.lock:
-                    d = {k: v for k, v in self.load().items() if v != chat}; d[g[0]] = chat; self.save(d)
-                self.call("sendMessage", chat_id=chat, text="This phone is linked to CamGuard. Alerts will ring here even when the phone is locked. Keep Telegram's sound on, and turn off battery saving for Telegram.")
-            else: self.call("sendMessage", chat_id=chat, text="This link is old. Open the guard page, tap Me, then make a new link.")
+                    own = g[0].startswith("owner:")                               # one phone can be a guard's and an owner's at the same time
+                    d = {k: v for k, v in self.load().items() if v != chat or k.startswith("owner:") != own}; d[g[0]] = chat; self.save(d)
+                self.call("sendMessage", chat_id=chat, text="This phone is linked to CamGuard. It will be told if the system was off." if own else "This phone is linked to CamGuard. Alerts will ring here even when the phone is locked. Keep Telegram's sound on, and turn off battery saving for Telegram.")
+            else: self.call("sendMessage", chat_id=chat, text="This link is old. Go back to CamGuard and make a new one.")
         elif q:
-            chat = ((q.get("message") or {}).get("chat") or {}).get("id"); gid = next((k for k, v in self.load().items() if v == chat), None)
+            chat = ((q.get("message") or {}).get("chat") or {}).get("id"); gid = next((k for k, v in self.load().items() if v == chat and not k.startswith("owner:")), None)
             stage, _, iid = str(q.get("data", "")).partition(":")
             out = self.on_press(gid, int(iid), stage) if gid and stage in BUTTON and iid.isdigit() else "This button no longer works."
             self.call("answerCallbackQuery", callback_query_id=q["id"], text=out[:180])

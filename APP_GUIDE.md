@@ -60,6 +60,13 @@ Guard accounts: create an account with the role **Security guard (phone app)**, 
 
 When a guard is sent, the alert arrives with a face-blurred photo and an "On my way" button. A reminder repeats every 8 seconds until they press it, another guard is sent, or the alert ends. "I'm there" is the next button. If the control room marks the alert normal, the guard gets a stand-down message. Only the guard who was sent can use the buttons.
 
+## Know when CamGuard stops, and delete old videos
+
+Both are in Settings, Site and alerts, under Running and privacy.
+
+- **Warn me if CamGuard stops:** a computer that is off cannot send anything, so CamGuard calls a free outside service (healthchecks.io) every minute. When the calls stop, that service warns you. Nothing about the site is sent, only the call itself. If Telegram is connected, an administrator can also be told how long CamGuard was off once it starts again.
+- **Delete old videos:** pick how many days to keep the photo and clip of each alert. It is off until you set it. Alerts in a case keep theirs, and the written record always stays. Each deletion is written to the evidence log, so it does not show up as tampering.
+
 ## Screens
 Full-width layout: a slim left rail on desktop, a bottom bar on phones, light and dark themes. Colours always mean the same thing: red is confirmed, amber is likely, blue is possible.
 
@@ -89,7 +96,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 
 ## Files
 - `app.py`: the FastAPI server, camera threads, incidents, cases, playbooks and all routes.
-- `camguard/`: `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `telegram.py` (rings guards' phones), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `simulator.py` (benchmark).
+- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `telegram.py` (rings guards' phones), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `simulator.py` (benchmark).
 - `static/`: `index.html`, `app.css`, `app.js` (core, Command Center, incident), `pages.js` (all other screens), `staff.html`, `owner.html`. No build step.
 - `samples/cam1.mp4`, `samples/cam2.mp4`: test clips used by the simulator.
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
