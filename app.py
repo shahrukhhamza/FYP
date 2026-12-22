@@ -82,7 +82,8 @@ os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stime
 class Grabber:
     """Reads a live stream on its own thread and keeps only the newest frame. Without this, a slow analysis step lets the
     camera's buffer fill up, the picture runs seconds behind, and the time check wrongly calls it a delayed recording."""
-    def __init__(self, cap):
+    def __init__(self, cap, tap=None):
+        self.tap = tap                             # called with every picture, also the ones the slower checks skip
         self.cap = cap; self.frame = None; self.seq = 0; self.sent = 0; self.alive = True; self.ok = True
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -91,6 +92,9 @@ class Grabber:
             ok, fr = self.cap.read()
             if not ok: self.ok = False; time.sleep(0.05); continue
             self.ok = True; self.frame = fr; self.seq += 1
+            if self.tap:
+                try: self.tap(fr, time.time())
+                except Exception: pass                # never stop reading the camera
 
     def read(self):
         t0 = time.time()
@@ -288,18 +292,21 @@ class Cam:
         if self.is_file: return cap
         try: cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         except Exception: pass
-        return Grabber(cap)
+        return Grabber(cap, self.fight.see if self.fight.on and self.role != "desk" else None)
 
     def run(self):
         cap = self.open(); fps = (cap.get(cv2.CAP_PROP_FPS) or 12) if self.is_file else 12
         if not fps or fps > 60: fps = 12
-        nxt = 0.0; due = time.time()
+        nxt = 0.0; due = time.time(); seen = 0.0
         while not self.stop:
             if self.is_file:                           # a recording plays at true speed: wait when early, skip frames when late
                 due += 1.0 / fps; late = time.time() - due
                 if late < 0: time.sleep(-late)
                 for _ in range(min(int(max(late, 0) * fps), int(fps))):
                     if not cap.grab(): break
+                    if self.fight.on and self.role != "desk" and due - seen >= 0.19:
+                        got, sk = cap.retrieve()
+                        if got: self.fight.see(sk, due); seen = due
                     due += 1.0 / fps
                 if late > 2: due = time.time()
             ok, fr = cap.read()
@@ -321,6 +328,7 @@ class Cam:
             if self.offline_open: self.offline_open = False; camera_back(self)
             if not self.is_file: self.time_check(cap, now)
             self.raw = fr
+            if self.is_file and self.fight.on and self.role != "desk" and now - seen >= 0.19: self.fight.see(fr, now); seen = now
             if now < nxt: continue
             nxt = max(nxt + 1.0 / ANALYSE_FPS, now - 1.0 / ANALYSE_FPS)      # keeps the average rate even when frames arrive unevenly
             try: self.analyse(fr, now)

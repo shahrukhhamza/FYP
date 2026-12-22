@@ -4,7 +4,7 @@ The model looks at about two seconds of movement, not one picture. It runs about
 more people are in view. One window over the alarm level is not enough: two of the last three must agree.
 All cameras share one model and one worker thread, so the video never waits for it. If the file is missing, the
 older arm-movement rule in activity.py stays in charge."""
-import os
+import os, threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import cv2
@@ -12,6 +12,7 @@ import numpy as np
 from .vision import BASE, MODEL_ERR
 
 MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.22803, 0.22145, 0.216989), np.float32)
+PIC_S = 0.17                    # about five pictures a second, as in training
 GAP_S = 3.0                     # a busy computer often pauses for about a second; that must not wipe what was already seen
 HOLE_S = 0.9                    # two seconds with a longer hole look like a sudden jump, so they are not judged
 AGAIN_S = 20                    # a fight that stops for this long and starts again is a new alert
@@ -44,21 +45,33 @@ class FightModel:
 class FightWatch:
     """One per camera: keeps the last two seconds and decides when to raise the alert."""
     def __init__(self, model):
-        self.m = model; self.buf = deque(); self.votes = deque(maxlen=3); self.job = None
+        self.m = model; self.lock = threading.Lock(); self.buf = deque(); self.votes = deque(maxlen=3); self.job = None
         self.next = 0.0; self.crowd = -99.0; self.last_hit = -99.0; self.score = 0.0
 
     @property
     def on(self): return self.m.net is not None
 
-    def smooth(self):
-        t = [x for x, _ in self.buf]
-        return max((b - a for a, b in zip(t, t[1:])), default=9) <= HOLE_S
+    def see(self, frame, t):
+        """Every camera picture passes here, also while the other checks are busy, so a slow computer leaves no holes."""
+        with self.lock:
+            if self.buf:
+                gap = t - self.buf[-1][0]
+                if gap < PIC_S: return
+                if gap > GAP_S: self.buf.clear(); self.votes.clear()                # the video stopped for a while: start again
+        small = cv2.resize(frame, (self.m.size, self.m.size), interpolation=cv2.INTER_AREA)
+        with self.lock:
+            self.buf.append((t, small))
+            while t - self.buf[0][0] > self.m.seconds: self.buf.popleft()
+
+    def window(self):
+        """The last two seconds, or None when they are not complete."""
+        with self.lock: b = list(self.buf)
+        if len(b) < 2 or b[-1][0] - b[0][0] < self.m.seconds * .8: return None
+        return [f for _, f in b] if max(y[0] - x[0] for x, y in zip(b, b[1:])) <= HOLE_S else None
 
     def step(self, frame, people, now):
         """people: how many are in view now. Returns True once when a fight starts."""
-        if self.buf and now - self.buf[-1][0] > GAP_S: self.buf.clear(); self.votes.clear()    # the video stopped for a while: start again
-        self.buf.append((now, cv2.resize(frame, (self.m.size, self.m.size), interpolation=cv2.INTER_AREA)))
-        while now - self.buf[0][0] > self.m.seconds: self.buf.popleft()
+        self.see(frame, now)
         if people >= 2: self.crowd = now
         start = False
         if self.job is not None and self.job.done():
@@ -68,6 +81,7 @@ class FightWatch:
             if sum(self.votes) >= 2:
                 start = now - self.last_hit > AGAIN_S; self.last_hit = now
         if now - self.crowd > 2.0: self.votes.clear(); self.score = 0.0
-        elif self.job is None and now >= self.next and now - self.buf[0][0] >= self.m.seconds * .8 and self.smooth():
-            self.next = now + 1.0; self.job = self.m.pool.submit(self.m.score, [f for _, f in self.buf])
+        elif self.job is None and now >= self.next:
+            w = self.window()
+            if w: self.next = now + 1.0; self.job = self.m.pool.submit(self.m.score, w)
         return start
