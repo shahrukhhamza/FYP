@@ -57,7 +57,7 @@ jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookie
 def call(path, **form): return json.load(jar.open(HOME + path, urllib.parse.urlencode(form).encode() if form else None, timeout=60))
 def start():
     global server
-    server = subprocess.Popen([sys.executable, "app.py"], env={**os.environ, "DATA_DIR": DATA}, stdout=open(f"{OUT}/server.log", "a"), stderr=subprocess.STDOUT)
+    server = subprocess.Popen(["nice", "-n", "15", sys.executable, "app.py"], env={**os.environ, "DATA_DIR": DATA, "OMP_NUM_THREADS": "1"}, stdout=open(f"{OUT}/server.log", "a"), stderr=subprocess.STDOUT)
     for _ in range(120):
         try: return call("/api/me")
         except Exception: time.sleep(1)
@@ -72,7 +72,7 @@ def sign_in(user):
 
 
 def main():
-    start(); call("/api/setup", username="sara", full_name="Sara Khan", password=PW)
+    sh("settings", "put", "global", "hide_error_dialogs", "1"); start(); call("/api/setup", username="sara", full_name="Sara Khan", password=PW)
     print(call("/api/users", username="ali", full_name="Ali Raza", role="guard", password=PW))
     print(call("/api/camera", name="Main gate", source="samples/cam1.mp4"))
     print(call("/api/guards", name="Ali Raza", username="ali", zone="Main gate", status="On shift", step="1", cams="Main gate"))
