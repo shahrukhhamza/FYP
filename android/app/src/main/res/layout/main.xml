@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/bg">
+    <FrameLayout android:id="@+id/web" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <ProgressBar android:id="@+id/busy" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" />
+    <LinearLayout android:id="@+id/lost" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/bg" android:clickable="true" android:gravity="center_vertical" android:orientation="vertical" android:padding="24dp" android:visibility="gone">
+        <ImageView android:layout_width="72dp" android:layout_height="72dp" android:src="@drawable/logo" android:importantForAccessibility="no" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="Can't reach CamGuard" android:textColor="@color/ink" android:textSize="24sp" android:textStyle="bold" />
+        <TextView android:id="@+id/why" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="@color/ink2" android:textSize="15sp" />
+        <Button android:id="@+id/retry" style="@style/Primary" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:text="Try again" />
+        <Button android:id="@+id/change" style="@style/Ghost" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/change_server" />
+    </LinearLayout>
+</FrameLayout>

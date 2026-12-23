@@ -1,0 +1,14 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "pk.camguard.app"
+    compileSdk 34
+    defaultConfig {
+        applicationId "pk.camguard.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}
