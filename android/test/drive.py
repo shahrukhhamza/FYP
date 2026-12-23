@@ -44,7 +44,7 @@ def until(f, what, wait=40):
     while time.time() < end:
         if f(): return ok(what)
         time.sleep(1)
-    shot("failed"); open(f"{OUT}/notes.txt", "w").write(notes()); raise SystemExit("FAILED: " + what)
+    shot("failed"); open(f"{OUT}/notes.txt", "w").write(notes()); raise SystemExit("FAILED: " + what + "\nNotifications:\n" + "\n".join(x.strip()[:160] for x in notes().split("mArchive")[0].splitlines() if "NotificationRecord(" in x and PKG in x or "android.t" in x)[:1200] + "\nScreen: " + " | ".join(n["t"] for n in screen() if n["t"])[:900])
 
 
 jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))

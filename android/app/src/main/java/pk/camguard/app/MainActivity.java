@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -47,7 +48,7 @@ public class MainActivity extends Activity {
     static volatile boolean visible;                       // the page rings by itself while it is on screen
     private static final int PICK = 1;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private WebView web; private View lost, busy; private String base = ""; private boolean failed; private ValueCallback<Uri[]> picking;
+    private WebView web; private View lost, busy; private String base = ""; private boolean failed, warned; private ValueCallback<Uri[]> picking;
 
     private final Runnable watch = new Runnable() { @Override public void run() {
         if (lost.getVisibility() == View.VISIBLE) load(web.getUrl());                   // comes back by itself when the server does
@@ -190,8 +191,18 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && first("asked_notify")) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2); return;
         }
+        if (!hasWindowFocus()) return;
+        if (!warned && !((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).areNotificationsEnabled()) {
+            warned = true;
+            new AlertDialog.Builder(this).setTitle("Alerts cannot ring on this phone").setMessage("Notifications are turned off for CamGuard, so this phone stays silent when the app is closed. Turn them on in Settings.")
+                    .setPositiveButton("Open Settings", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface d, int w) {
+                        Intent i = Build.VERSION.SDK_INT >= 26 ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()) : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+                        try { startActivity(i); } catch (Exception e) { /* not on this phone */ }
+                    } }).setNegativeButton("Not now", null).show();
+            return;
+        }
         final PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        if (!hasWindowFocus() || pm.isIgnoringBatteryOptimizations(getPackageName()) || !first("asked_battery")) return;
+        if (pm.isIgnoringBatteryOptimizations(getPackageName()) || !first("asked_battery")) return;
         new AlertDialog.Builder(this).setTitle("Let alerts ring while the phone sleeps").setMessage("Android can pause CamGuard to save battery, and then an alert would come late. Press Allow, then Allow again on the next message.")
                 .setPositiveButton("Allow", new DialogInterface.OnClickListener() { @SuppressLint("BatteryLife") @Override public void onClick(DialogInterface d, int w) {
                     try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); } catch (Exception e) { /* not on this phone */ }

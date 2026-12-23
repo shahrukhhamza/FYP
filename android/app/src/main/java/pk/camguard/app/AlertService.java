@@ -33,7 +33,7 @@ public class AlertService extends Service {
     private static final long[] BUZZ = {0, 700, 300, 700, 300, 900};
     private static volatile boolean running;
     private volatile boolean stop; private Thread loop; private PowerManager.WakeLock awake; private WifiManager.WifiLock wifi;
-    private final Set<Integer> ringing = new HashSet<>(); private Set<Integer> known; private String line = "";
+    private final Set<Integer> ringing = new HashSet<>(); private Set<Integer> known; private String line = ""; private boolean shown;
 
     static void start(Context c) {
         if (running) return;
@@ -101,7 +101,7 @@ public class AlertService extends Service {
                 JSONObject i = a.optJSONObject(k); JSONObject r = i == null ? null : i.optJSONObject("response");
                 if (r == null || !"dispatched".equals(r.optString("stage"))) continue;
                 int id = i.optInt("id"); waiting.add(id);
-                if (!ringing.contains(id) && !MainActivity.visible) { ring(id, i.optString("title", "Alert"), i.optString("cam_name")); ringing.add(id); }
+                if (!ringing.contains(id) && !MainActivity.visible && nm().areNotificationsEnabled()) { ring(id, i.optString("title", "Alert"), i.optString("cam_name")); ringing.add(id); }
             }
             for (Iterator<Integer> it = ringing.iterator(); it.hasNext(); ) { int id = it.next(); if (!waiting.contains(id)) { nm().cancel(BASE + id); AlarmActivity.over(id); it.remove(); } }
         }
@@ -160,7 +160,11 @@ public class AlertService extends Service {
         return b.build();
     }
 
-    private void say(String text) { if (!text.equals(line)) { line = text; nm().notify(ONGOING, ongoing()); } }
+    private void say(String text) {
+        boolean can = nm().areNotificationsEnabled();              // allowed after the service started: what was hidden until now must be shown
+        if (!text.equals(line) || can && !shown) { line = text; nm().notify(ONGOING, ongoing()); }
+        shown = can;
+    }
 
     private void ring(int id, String title, String place) {
         int pf = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
