@@ -83,7 +83,7 @@ def main():
     api = int(sh("getprop", "ro.build.version.sdk")); print("Android API", api, sh("dumpsys", "package", "com.google.android.webview").split("versionName=")[-1][:20])
     sh("am", "start", "-n", f"{PKG}/.MainActivity")
 
-    find("Connect to CamGuard"); shot("connect")
+    find("Connect to CamGuard"); time.sleep(12); find("Connect to CamGuard"); shot("connect")
     tap(":id/addr"); sh("input", "text", "example.com"); tap("^Connect$", cls="Button")
     find("No CamGuard server answered", wait=60); ok("another website is refused")
     tap(":id/addr"); sh("input", "keycombination", "113", "29") if api >= 31 else [sh("input", "keyevent", "67") for _ in range(12)]; sh("input", "keyevent", "67")

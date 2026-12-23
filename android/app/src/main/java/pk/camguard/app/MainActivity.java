@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
     static volatile boolean visible;                       // the page rings by itself while it is on screen
     private static final int PICK = 1;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private WebView web; private View lost, busy; private String base = ""; private boolean failed, warned; private ValueCallback<Uri[]> picking;
+    private WebView web; private View lost, busy; private String base = ""; private boolean failed, warned; private volatile long checked; private ValueCallback<Uri[]> picking;
 
     private final Runnable watch = new Runnable() { @Override public void run() {
         if (lost.getVisibility() == View.VISIBLE) load(web.getUrl());                   // comes back by itself when the server does
@@ -65,6 +65,28 @@ public class MainActivity extends Activity {
         if (base.isEmpty()) { change(); finish(); return; }
         makeWeb();
         if (b == null || web.restoreState(b) == null) load(target(getIntent()));
+    }
+
+    /** Each start: has the server moved, and is there a newer app? */
+    private void checkUpdates() {
+        if (android.os.SystemClock.elapsedRealtime() - checked < 3600000 && checked > 0) return;
+        checked = android.os.SystemClock.elapsedRealtime();
+        new Thread() { @Override public void run() {
+            final Updates.Info i = Updates.fetch();
+            if (i == null) { checked = 0; return; }
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (Updates.follow(MainActivity.this, i)) { stopService(new Intent(MainActivity.this, AlertService.class)); base = Server.base(MainActivity.this); lost.setVisibility(View.GONE); makeWeb(); load(base + "/"); }
+                if (i.version > Updates.installed(MainActivity.this) && !i.apk.isEmpty()) offer(i);
+            } });
+        } }.start();
+    }
+
+    private void offer(final Updates.Info i) {
+        new AlertDialog.Builder(this).setTitle("CamGuard " + i.name + " is ready").setMessage("Download it and open the file to install it over this version. You stay signed in.")
+                .setPositiveButton("Download", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface d, int w) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(i.apk))); } catch (Exception e) { Toast.makeText(MainActivity.this, "No browser on this phone", Toast.LENGTH_LONG).show(); }
+                } }).setNegativeButton("Later", null).show();
     }
 
     /** An alert notification opens the guard's alert; everything else opens the start page. */
@@ -223,7 +245,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); if (web != null) web.saveState(b); }
-    @Override protected void onResume() { super.onResume(); if (web == null) return; visible = true; web.onResume(); ui.removeCallbacks(watch); ui.postDelayed(watch, 2000); }
+    @Override protected void onResume() { super.onResume(); if (web == null) return; visible = true; web.onResume(); checkUpdates(); ui.removeCallbacks(watch); ui.postDelayed(watch, 2000); }
     @Override protected void onPause() { visible = false; ui.removeCallbacks(watch); if (web != null) { web.onPause(); CookieManager.getInstance().flush(); } super.onPause(); }
     @Override protected void onDestroy() { if (web != null) { ((ViewGroup) web.getParent()).removeView(web); web.destroy(); } super.onDestroy(); }
 }

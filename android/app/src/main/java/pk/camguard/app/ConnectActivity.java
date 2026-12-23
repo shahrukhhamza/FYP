@@ -34,11 +34,24 @@ public class ConnectActivity extends Activity {
         super.onCreate(b); setContentView(R.layout.connect);
         addr = findViewById(R.id.addr); msg = findViewById(R.id.msg); go = findViewById(R.id.go); find = findViewById(R.id.find);
         if (b == null) addr.setText(Server.base(this));
+        if (Server.base(this).isEmpty()) hosted();
         go.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { connect(); } });
         find.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { search(); } });
         addr.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override public boolean onEditorAction(TextView v, int id, KeyEvent e) { if (e == null || e.getAction() == KeyEvent.ACTION_DOWN) connect(); return true; }
         });
+    }
+
+    /** First start: use the hosted server if one is published, so nobody has to type an address. */
+    private void hosted() {
+        busy(true, "Looking for your CamGuard server...", false);
+        new Thread() { @Override public void run() {
+            final Updates.Info i = Updates.fetch(); final boolean ok = i != null && !i.server.isEmpty() && Server.isCamGuard(i.server, 10000);
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                busy(false, "", false); if (ok) use(i.server, false);
+            } });
+        } }.start();
     }
 
     private void busy(boolean on, String text, boolean bad) {
@@ -102,10 +115,15 @@ public class ConnectActivity extends Activity {
         runOnUiThread(new Runnable() { @Override public void run() {
             if (isFinishing() || isDestroyed()) return;
             if (base == null) { busy(false, problem, true); return; }
-            if (!base.equals(Server.base(ConnectActivity.this))) stopService(new Intent(ConnectActivity.this, AlertService.class));
-            Server.save(ConnectActivity.this, base);
-            startActivity(new Intent(ConnectActivity.this, MainActivity.class).setAction("reload").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK));
-            finish();
+            use(base, true);
         } });
+    }
+
+    private void use(String base, boolean own) {
+        getSharedPreferences("camguard", 0).edit().putBoolean("own_server", own).apply();
+        if (!base.equals(Server.base(ConnectActivity.this))) stopService(new Intent(ConnectActivity.this, AlertService.class));
+        Server.save(ConnectActivity.this, base);
+        startActivity(new Intent(ConnectActivity.this, MainActivity.class).setAction("reload").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK));
+        finish();
     }
 }

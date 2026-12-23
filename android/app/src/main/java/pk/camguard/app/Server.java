@@ -64,6 +64,8 @@ final class Server {
         return request(base(c), path, URLEncoder.encode(key, "UTF-8") + "=" + URLEncoder.encode(value, "UTF-8"), 9000, true);
     }
 
+    static Reply open(String base, String path, int timeoutMs) throws IOException { return request(base, path, null, timeoutMs, false); }
+
     /** Uses the same sign-in cookies as the pages, and keeps them renewed. */
     private static Reply request(String base, String path, String form, int timeoutMs, boolean signedIn) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(base + path).openConnection();
