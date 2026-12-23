@@ -12,6 +12,15 @@ _profile = cv2.CascadeClassifier(os.path.join(_HAAR, "haarcascade_profileface.xm
 _eye = cv2.CascadeClassifier(os.path.join(_HAAR, "haarcascade_eye_tree_eyeglasses.xml"))
 _load_lock = threading.Lock()
 MODEL_ERR = {}
+# best model first. On our test the larger ones found clearly more people, phones and hands; CAMGUARD_LIGHT=1 picks the
+# small ones, for a slow computer with many cameras
+PEOPLE, POSE = ("yolo26s.pt", "yolov8n.pt"), ("yolo26s-pose.pt", "yolov8n-pose.pt")
+
+
+def pick(names):
+    """The file to use: the best one that is there, or the small one when CAMGUARD_LIGHT=1."""
+    order = names[::-1] if os.environ.get("CAMGUARD_LIGHT") == "1" else names
+    return next((n for n in order if os.path.isfile(f"{BASE}/weights/{n}")), names[-1])
 
 
 def yolo(name):

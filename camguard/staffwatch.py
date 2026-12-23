@@ -38,7 +38,7 @@ def judge(people, phones, bgr, zone=None, w=1, h=1):
     bh = max(1.0, box[3] - box[1])
     for p in phones:                                     # a phone held inside the operator's upper body
         px, py = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
-        if box[0] <= px <= box[2] and box[1] <= py <= box[1] + bh * 0.85: return "phone", box
+        if box[0] <= px <= box[2] and box[1] <= py <= box[1] + bh * 0.85: return "phone", box, None
     shoulders = ls[2] > 0.4 and rs[2] > 0.4
     if shoulders:
         sh_y = (ls[1] + rs[1]) / 2; sw = abs(ls[0] - rs[0]) + 1e-6

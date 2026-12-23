@@ -358,8 +358,8 @@ class Cam:
 
     # ----- analysis -----
     def models(self):
-        if self.pose is None: self.pose = vision.yolo("yolov8n-pose.pt") or False
-        if self.det is None: self.det = vision.yolo("yolov8n.pt") or False
+        if self.pose is None: self.pose = vision.yolo(vision.pick(vision.POSE)) or False
+        if self.det is None: self.det = vision.yolo(vision.pick(vision.PEOPLE)) or False
 
     def run_pose(self, fr, track):
         if not self.pose: return []
@@ -787,7 +787,7 @@ def readiness(u=Depends(need("view"))):
         item("watch", "Someone is told if CamGuard stops", bool(s["watch_url"] and beat.ok), "A switched-off computer cannot warn anyone, so a free outside service does it.", "#setup/site", "want"),
         item("keep", f"Old videos are deleted after {s['keep_days']} days" if s["keep_days"] else "Old videos are deleted automatically", s["keep_days"], "Pick how many days to keep them. Cases are always kept.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
-        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in ("yolov8n.pt", "yolov8n-pose.pt", "weapon.pt", "fight.pt")), "The weights folder needs yolov8n.pt (people and objects), yolov8n-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
+        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in (vision.pick(vision.PEOPLE), vision.pick(vision.POSE), "weapon.pt", "fight.pt")), "The weights folder needs yolo26s.pt (people and objects), yolo26s-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
     ]
     need_left = [i for i in out if not i["ok"] and i["level"] == "need"]
     return {"items": out, "ready": not need_left, "missing": len(need_left), "done": sum(1 for i in out if i["ok"]), "total": len(out)}
@@ -939,7 +939,7 @@ def state_for(u):
             "telegram": bool(s["token"] and s["chat"]), "telegram_bot": bool(s["token"]), "weapon_model": weapon.name, "perms": sorted(ROLES[u["role"]]["perms"]),
             "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""), "mode": s["mode"],
             "map": {"v": s.get("map_v") if os.path.isfile(MAP_PATH) else None, "ratio": s.get("map_ratio", 0.6), "pins": s.get("map_pins", {})},
-            "models": {"pose": "yolov8n-pose" if not vision.MODEL_ERR.get("yolov8n-pose.pt") else "unavailable: " + vision.MODEL_ERR["yolov8n-pose.pt"]},
+            "models": {"pose": vision.pick(vision.POSE)[:-3] if not vision.MODEL_ERR.get(vision.pick(vision.POSE)) else "unavailable: " + vision.MODEL_ERR[vision.pick(vision.POSE)]},
             "log_ok": LOG_OK["ok"], "t": time.time()}
 
 
