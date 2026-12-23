@@ -135,6 +135,10 @@
     .gcats{grid-template-columns:repeat(6,1fr)}
     .gmain.narrow{max-width:720px;margin:0 auto}
   }
+  .gin,.sheet input:not([type=radio]):not([type=checkbox]),.gcard input:not([type=radio]):not([type=checkbox]){font-size:16px} .gsos{height:auto;min-height:56px} .gchip{min-height:38px;padding:0 15px} .gpill{min-height:34px;padding:0 13px}
+  .gphoto label:only-child{grid-column:1/-1} .grow .tick{position:relative} .grow .tick::after{content:"";position:absolute;inset:-9px} a[href^="tel:"]{display:inline-flex;align-items:center;min-height:36px}
+  .gmain svg[width="30"]{width:34px;height:34px} .gtwo:has(#sos) .gbig{flex-direction:row;height:auto;min-height:56px;gap:8px;font-size:15px} .gtwo:has(#sos) .gbig svg{width:19px;height:19px} .gcams>.gcam:only-child{grid-column:1/-1}
+  @media (max-width:959px){.toast{bottom:calc(96px + env(safe-area-inset-bottom));width:max-content;text-align:center}}
 </style>
 </head>
 <body>
@@ -360,7 +364,7 @@ PAGE.now = () => {
   const nolink = !T.guard ? `<div class="gbrief" style="background:var(--warn-soft)">This account is not linked to a guard yet. Ask the administrator to add your username to your guard profile.</div>` : '';
   let left, right;
   if (act.length) {
-    left = alertCard(act[0]) + helpRow() + act.slice(1).map((i) => `<div class="gcard gpad" style="display:flex;gap:10px;align-items:center"><span class="gtag real">Also open</span><b style="font-size:14px;flex:1">${esc(i.title)}</b></div>`).join('');
+    left = alertCard(act[0]) + helpRow() + act.slice(1).map((i) => `<div class="gcard gpad" style="display:flex;flex-direction:row;gap:10px;align-items:center"><span class="gtag real">Also open</span><b style="font-size:14px;flex:1">${esc(i.title)}</b></div>`).join('');
     const c = (T.all_cams || []).find((x) => x.id === act[0].cam);
     right = (c ? `<div class="glbl">Watch it live</div><div class="gcams">${camTile(c, true)}</div>` : '') + (T.cams.length ? `<div class="glbl">My cameras</div><div class="gcams">${T.cams.filter((x) => !c || x.id !== c.id).map((x) => camTile(x)).join('')}</div>` : '');
   } else {

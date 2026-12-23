@@ -187,7 +187,19 @@ async function acctMenu(e) {
   m.innerHTML = `<div class="h">Switch profile</div>${list.map((a) => `<button class="${a.current ? 'cur' : ''}" onclick="switchTo(${a.id})">${avatar(a.full_name)}<span class="grow" style="min-width:0"><span class="ellip" style="display:block">${esc(a.full_name)}</span><span class="small muted">${esc(a.role_label)}</span></span>${a.current ? ic('check') : ''}</button>`).join('')}
     <button onclick="addProfile()">${ic('plus')}Add another profile</button><hr><a href="#account" onclick="$('acctMenu').classList.add('hide')">${ic('user')}My account</a><button onclick="logout()">${ic('back')}Sign out of ${esc(ME.full_name.split(' ')[0])}</button>`;
 }
-addEventListener('click', (e) => { const m = $('acctMenu'); if (m && !m.classList.contains('hide') && !e.target.closest('#acctMenu')) m.classList.add('hide'); });
+addEventListener('click', (e) => { ['acctMenu', 'moreMenu'].forEach((x) => { const m = $(x); if (m && !m.classList.contains('hide') && !e.target.closest('#' + x)) m.classList.add('hide'); }); });
+const closeMenus = () => { $('acctMenu').classList.add('hide'); $('moreMenu').classList.add('hide'); };
+addEventListener('hashchange', closeMenus); addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+/* phones: everything that is not one of the four main tabs */
+const isPhone = () => matchMedia('(max-width:820px),(max-height:500px) and (max-width:1000px)').matches;
+function moreMenu(e) {
+  e.stopPropagation(); const m = $('moreMenu'), cur = curApp(), rd = READYNAV;
+  const apps = appsList().filter((a) => !['console', 'cameras', 'alerts'].includes(a.k));
+  m.innerHTML = `<div class="mrow"><button onclick="closeMenus();acctMenu(event)">${avatar(ME.full_name)}<span class="grow" style="min-width:0"><span class="ellip" style="display:block">${esc(ME.full_name)}</span><small>${esc(ROLES[ME.role] || ME.role)}</small></span><span class="go">Switch</span></button></div>
+    <div class="mgrid">${apps.map((a) => `<a href="${a.go}" class="${cur && cur.k === a.k ? 'on' : ''}" onclick="closeMenus()">${ic(a.i)}${a.n}</a>`).join('')}</div>
+    <div class="mrow" style="margin:0">${rd && !rd.ready ? `<a href="#setup/golive" onclick="closeMenus()">${ic('check')}<span class="grow">Go-live check</span><small>${rd.done} of ${rd.total} done</small></a>` : ''}<button onclick="theme()">${ic('moon')}Light or dark</button><a href="#account" onclick="closeMenus()">${ic('user')}My account</a><button onclick="closeMenus();logout()">${ic('back')}Sign out</button></div>`;
+  $('acctMenu').classList.add('hide'); m.classList.remove('hide'); m.scrollTop = 0;
+}
 async function switchTo(id) {
   if (ME && ME.id === id) { $('acctMenu').classList.add('hide'); return; }
   const r = await post('/api/switch', { uid: id }); if (r.error) return toast(r.error);
@@ -379,17 +391,23 @@ function nav() {
   const menu = app && app.menu.length > 1 && k !== 'settings' ? app.menu : [];
   const sel = menu.find((m) => m[1] === key) || menu.find((m) => key.startsWith(m[1])) || menu[0];
   const title = app ? (k === 'settings' && A.settings ? ((A.settings.menu.find((m) => m[1] === key) || A.settings.menu.find((m) => key.startsWith(m[1])) || ['Settings'])[0]) : app.n) : parts()[0] === 'account' ? 'My account' : 'Home';
-  const pb = `<span class="pcr">${esc(S && S.site || 'CamGuard')}</span><span class="psl">/</span><b class="pti">${k === 'settings' ? 'Settings / ' : ''}${esc(title)}</b>
-    <nav class="ptabs" aria-label="Section">${menu.map(([l, r]) => `<a href="${r}" class="${sel && sel[1] === r ? 'on' : ''}">${l}</a>`).join('')}</nav><span class="grow"></span>
-    ${n ? `<a class="palert" href="#live"><i></i>${plural(n, 'open alert')}</a>` : '<span class="pok"><i></i>All clear</span>'}
-    <a class="pbell${n ? ' hot' : ''}" href="#live" title="Open the console">${ic('bell')}</a><span class="pclock"><b id="pClock" class="tnum"></b><small>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small></span>`;
-  setHtml($('pbar'), pb);
+  const setm = k === 'settings' && A.settings ? A.settings.menu : [];
+  const pb = `<a class="mbrand" href="#home" aria-label="CamGuard home">${LOGO_SVG}<span style="min-width:0"><b>CamGuard</b><small>${esc(S && S.site || 'Security response')}</small></span></a><span class="pcr">${esc(S && S.site || 'CamGuard')}</span><span class="psl">/</span><b class="pti">${k === 'settings' ? 'Settings / ' : ''}${esc(title)}</b>
+    <nav class="ptabs${setm.length ? ' setm dkh' : ''}" aria-label="Section">${(setm.length ? setm : menu).map(([l, r]) => `<a href="${r}" class="${(setm.length ? key === r || key.startsWith(r) : sel && sel[1] === r) ? 'on' : ''}">${l}</a>`).join('')}</nav><span class="grow"></span>
+    ${n ? `<a class="palert" href="#live"><i></i><span>${n}<span class="op"> open</span> alert${n === 1 ? '' : 's'}</span></a>` : '<span class="pok"><i></i>All clear</span>'}
+    <a class="pbell${n ? ' hot' : ''}" href="#live" title="Open the console">${ic('bell')}</a><button type="button" class="mav" onclick="acctMenu(event)" aria-haspopup="true" aria-label="Switch profile or sign out">${avatar(ME.full_name)}</button><span class="pclock"><b id="pClock" class="tnum"></b><small>${new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small></span>`;
+  const fresh = $('pbar')._html !== pb; setHtml($('pbar'), pb);
+  if (fresh) { const t = $('pbar').querySelector('.ptabs'), on = t && t.querySelector('.on'); if (on && t.scrollWidth > t.clientWidth) t.scrollLeft = on.offsetLeft - t.offsetLeft - 60; }
+  const tabs = [['#home', 'home', 'Home', 'home', 0], ['#live', 'live', 'Console', 'console', n], [A.cameras ? A.cameras.go : '#wall', 'cam', 'Cameras', 'cameras', 0], ['#response', 'siren', 'Alerts', 'alerts', 0]];
+  setHtml($('mnav'), tabs.map(([h, i, l, id, b]) => `<a href="${h}" class="${k === id ? 'on' : ''}"${k === id ? ' aria-current="page"' : ''}>${ic(i)}<span>${l}</span>${b ? `<span class="cnt">${b}</span>` : ''}</a>`).join('')
+    + `<button type="button" class="${tabs.some((t) => t[3] === k) ? '' : 'on'}" onclick="moreMenu(event)" aria-haspopup="true">${ic('grid')}<span>More</span>${A.staff && A.staff.badge ? `<span class="cnt">${A.staff.badge}</span>` : ''}</button>`);
   document.title = (n ? `(${n}) ` : '') + 'CamGuard AI'; tickClock();
 }
 function tickClock() { const e = $('pClock'), t = hhmm(Date.now() / 1000); if (e && e.textContent !== t) e.textContent = t; }
 setInterval(tickClock, 5000);
 async function route() {
   if (!ME) return;
+  if (!S) return render();      // still loading: boot() calls this again when the data is here
   const p = parts(), key = p.join('/');
   if (key !== lastRoute) {
     lastRoute = key; lastHtml = '';
@@ -400,6 +418,8 @@ async function route() {
   nav(); render();
 }
 addEventListener('hashchange', route);
+/* on a phone each table row becomes a card, so every cell carries the name of its column */
+function labelTables(root) { root.querySelectorAll('table.tbl').forEach((t) => { const h = [...t.querySelectorAll('thead th')].map((x) => x.textContent.trim()); t.querySelectorAll('tbody tr').forEach((tr) => { if (tr.cells.length === h.length) [...tr.cells].forEach((c, n) => { c.dataset.l = h[n]; }); }); }); }
 function redraw() { nav(); render(); }
 function render() {
   if (held(redraw)) return;
@@ -410,7 +430,7 @@ function render() {
     const keep = document.activeElement && document.activeElement.id;
     /* keep the reader's place: live updates re-draw the page, so remember every scroll position and put it back */
     const pg = $('page'), y = window.scrollY, keepS = [...pg.querySelectorAll('*')].filter((e) => e instanceof HTMLElement && typeof e.className === 'string' && /^[\w-]/.test(e.className.trim()) && (e.scrollTop > 0 || e.scrollLeft > 0)).map((e) => [e.className, [...pg.querySelectorAll('.' + String(e.className).trim().split(/\s+/)[0])].indexOf(e), e.scrollTop, e.scrollLeft]);
-    lastHtml = html; pg.innerHTML = html; mountMedia(pg); mountPlayers(pg);
+    lastHtml = html; pg.innerHTML = html; labelTables(pg); mountMedia(pg); mountPlayers(pg);
     keepS.forEach(([cls, n, t, l]) => { const c = String(cls).trim().split(/\s+/)[0]; const e = c && pg.querySelectorAll('.' + c)[n]; if (e) { e.scrollTop = t; e.scrollLeft = l; } });
     if (window.scrollY !== y) window.scrollTo(0, y);
     if (keep && $(keep)) $(keep).focus();
@@ -598,7 +618,7 @@ PAGES.home = function () {
   const d = st.dayDelta;
   const kpis = kpi('Alerts, last 24 h', st.day, d ? (d < 0 ? '↓ ' : '↑ ') + Math.abs(d) : '', d <= 0, st.dayVals, '#F5A631')
     + kpi('Avg time to scene', st.avgScene == null ? '–' : mmss(st.avgScene), st.avgScene == null ? 'no data yet' : '', true, st.sceneVals.length > 1 ? st.sceneVals : null, '#5AA9FF')
-    + kpi('False alarms', st.fa == null ? '–' : st.fa + '%', st.fa == null ? 'no verdicts yet' : '', true, st.fa == null ? null : st.faVals, '#B18CFF')
+    + kpi('False alarms', st.fa == null ? '–' : st.fa + '%', st.fa == null ? 'none yet' : '', true, st.fa == null ? null : st.faVals, '#B18CFF')
     + kpi('Cameras live', `${st.online}/${st.total}`, st.online === st.total ? 'all live' : `${st.total - st.online} down`, st.online === st.total, null, '#4ADE80').replace('</div></div>', `<span class="kbar"><i style="width:${st.total ? 100 * st.online / st.total : 0}%"></i></span></div></div>`);
   const feed = S.incidents.slice().sort((a, b) => b.t - a.t).slice(0, 5).map((i) => { const v = verdictOf(i), c = v ? (v[1] === 'ok' ? 'ok' : 'bad') : lvl(i.level)[1]; return `<a class="fd" href="#incident/${i.id}"><span class="tm tnum">${hhmm(i.t)}</span><i style="background:var(--${c})"></i><span class="grow" style="min-width:0"><b class="ellip">${esc(shortTitle(i))}</b><small class="ellip">${esc(i.cam_name)} · ${v ? esc(v[0]) : i.response ? respLine(i) : 'Waiting for a decision'}</small></span></a>`; }).join('');
   const guards = (GUARDS.length ? GUARDS.slice(0, 6) : []).map((g) => { const j = jobOf(g), on = (g.status || 'On shift') === 'On shift', c = j ? 'warn' : on ? 'ok' : 'idle'; return `<div class="gr">${avatar(g.name)}<span class="sd" style="background:var(--${c})"></span><span class="grow" style="min-width:0"><b class="ellip">${esc(g.name)}</b><small style="color:var(--${c})">${j ? esc(STAGES[stageIdx(j.response)][1]) + ' · ' + esc(j.cam_name) : esc(g.status || 'On shift')}</small></span>${g.phone ? `<a class="ib" href="tel:${esc(g.phone)}" title="Call ${esc(g.name)}">${ic('phone')}</a>` : ''}</div>`; }).join('') || `<div class="small muted">No guards added yet.${isAdmin() ? ' <a href="#setup/people">Add guards</a>' : ''}</div>`;
@@ -721,7 +741,7 @@ PAGES.incident = function (id) {
   let verdict;
   if (r && r.closed) verdict = `<div class="banner ${v && v[1] === 'bad' ? 'bad' : 'ok'}">${ic('check')}<span>${v ? v[0] : 'Closed'}. Closed by ${esc(r.closed.by)} at ${hhmm(r.closed.t)}: ${esc(r.closed.action)}</span></div>${r.closed.note ? `<p class="small muted" style="margin-top:8px">${esc(r.closed.note)}</p>` : ''}`;
   else if (!v) verdict = can('decide') ? `<div class="big-choice"><button class="btn bad" onclick="askReal(${i.id})">${ic('siren')}Real incident<small>Backup and the plan start</small></button><button class="btn" onclick="askNormal(${i.id})">${ic('check')}Normal activity<small>Guard stands down</small></button></div>
-      <p class="small muted" style="margin-top:10px">${r && r.guard ? `${esc(r.guard.name)} can also answer from the scene on their phone. ` : ''}Keys: <span class="kbd">R</span> real · <span class="kbd">N</span> normal · <span class="kbd">J</span>/<span class="kbd">K</span> next</p>`
+      <p class="small muted" style="margin-top:10px">${r && r.guard ? `${esc(r.guard.name)} can also answer from the scene on their phone. ` : ''}<span class="dk">Keys: <span class="kbd">R</span> real · <span class="kbd">N</span> normal · <span class="kbd">J</span>/<span class="kbd">K</span> next</span></p>`
     : `<p class="small muted">${r && r.guard ? esc(r.guard.name) + ' answers from the scene, or the control room decides from the video.' : 'The control room decides.'}</p>`;
   else verdict = `<div class="banner ${v[1]}">${ic(v[1] === 'bad' ? 'siren' : 'check')}<span>${v[0]}${r && r.verdict ? `, said ${esc(r.verdict.by)} at ${hhmm(r.verdict.t)}` : i.by ? ` · ${esc(i.by)}` : ''}</span></div>
       ${r && r.verdict && r.verdict.note ? `<p class="small muted" style="margin-top:8px">${esc(r.verdict.note)}</p>` : ''}
@@ -831,6 +851,7 @@ function dialog(html, onSubmit) {
     e.preventDefault(); const btn = f.querySelector('[type=submit]'); if (btn) btn.disabled = true;
     try { const err = await onSubmit(new FormData(f)); if (err) { const el = $('dErr'); if (el) el.textContent = err; else toast(err); } else d.close(); } finally { if (btn) btn.disabled = false; }
   };
+  if (isPhone()) { f.tabIndex = -1; f.autofocus = true; d.showModal(); f.focus(); f.scrollTop = 0; return; }      // no keyboard jumping up over the form
   d.showModal(); const first = f.querySelector('input:not([type=hidden]),select,textarea'); if (first) first.focus();
 }
 function closeDialog() { $('dlg').close(); }
