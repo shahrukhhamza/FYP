@@ -35,7 +35,8 @@ def find(pat, wait=40, cls="", must=True):
 
 
 def tap(pat, **k): n = find(pat, **k); sh("input", "tap", str(n["x"]), str(n["y"])); time.sleep(1); return n
-def ok(what): print("PASS", what, flush=True)
+PASSED = []
+def ok(what): PASSED.append(what); print("PASS", what, flush=True)
 def notes(): return sh("dumpsys", "notification", "--noredact")
 def ringing(): return "channel=alarm" in re.sub(r"(?s)mArchive.*|Notification attention state.*|Historical.*", "", notes().split("Notification List:")[-1].split("\n  \n")[0])
 def until(f, what, wait=40):
@@ -118,7 +119,11 @@ def main():
     print("ALL PASSED")
 
 
-try: main()
+def note(kind, text): print(f"::{kind} title=Phone test::" + text[-3500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A"), flush=True)      # shown on the run's summary page
+
+
+try: main(); note("notice", "ALL PASSED\n" + "\n".join(PASSED))
+except BaseException as e: note("error", f"{type(e).__name__}: {e}\nPassed before that:\n" + "\n".join(PASSED)); raise
 finally:
     open(f"{OUT}/logcat.txt", "w").write(subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True, errors="replace").stdout)
     if server: server.kill()
