@@ -137,8 +137,13 @@ def main():
 def note(kind, text): print(f"::{kind} title=Phone test::" + text[-3500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A"), flush=True)      # shown on the run's summary page
 
 
+def stuck(*_): raise TimeoutError("the test took more than 15 minutes; the last step above is where it stopped")
+
+
+signal.signal(signal.SIGALRM, stuck); signal.alarm(900)
 try: main(); note("notice", "ALL PASSED\n" + "\n".join(PASSED))
 except BaseException as e: note("error", f"{type(e).__name__}: {e}\nPassed before that:\n" + "\n".join(PASSED)); raise
 finally:
+    signal.alarm(0)
     open(f"{OUT}/logcat.txt", "w").write(subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True, errors="replace").stdout)
     if server: server.kill()
