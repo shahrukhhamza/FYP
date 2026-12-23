@@ -1,4 +1,4 @@
-# Builds the Android app (unsigned) and tests it on emulators against the real CamGuard server.
+# Checks that the Android app builds, and tests the released APK on emulators against the real CamGuard server.
 name: Android app
 on:
   push:
@@ -27,16 +27,9 @@ jobs:
       matrix: { api: [30, 35] }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: camguard-unsigned, path: apk }
       - uses: actions/setup-python@v5
         with: { python-version: "3.11", cache: pip }
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q -r requirements.txt uiautomator2
-      - name: Sign with a throwaway key for the test
-        run: |
-          keytool -genkeypair -keystore t.jks -storepass testtest -alias t -keyalg RSA -validity 30 -dname CN=test
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
-          $BT/zipalign -f 4 apk/*.apk a.apk && $BT/apksigner sign --ks t.jks --ks-pass pass:testtest --out test.apk a.apk
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -51,7 +44,7 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
-          script: python android/test/drive.py test.apk
+          script: python android/test/drive.py android/release/CamGuard.apk
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "screens-${{ matrix.api }}", path: out }

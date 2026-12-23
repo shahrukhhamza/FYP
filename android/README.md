@@ -12,5 +12,5 @@ How it works: while someone is signed in, `AlertService` asks the server for new
 
 ## Build and test
 - Android Studio: open the `android` folder. Command line: `gradle -p android :app:assembleRelease` (JDK 17).
-- `.github/workflows/android.yml` builds it on every change and runs `test/drive.py` on Android 11 and 15 emulators against the real server.
-- Raise `versionCode` in `app/build.gradle` for each new version, and sign every version with the same key. Android refuses an update signed with another key. **Never commit the key or its password.**
+- `.github/workflows/android.yml` builds it on every change and runs `test/drive.py` with `release/CamGuard.apk` on Android 11 and 15 emulators against the real server.
+- Raise `versionCode` in `app/build.gradle` for each new version, and sign every version with the same key. Android refuses an update signed with another key. Put the signed file in `release/CamGuard.apk`. **Never commit the key or its password.**

@@ -91,7 +91,13 @@ def main():
     find("[Uu]sername", wait=60); ok("typing only the IP finds the server and opens the sign-in page"); shot("sign-in")
 
     sign_in("ali")
-    if api >= 33: tap("^Allow$", wait=40); ok("asks to allow notifications")
+    if api >= 33:
+        find("^Allow$")
+        for _ in range(4):                                  # Android ignores a press made while the question is still opening
+            time.sleep(1.5); n = find("^Allow$", wait=2, must=False)
+            if not n: break
+            sh("input", "tap", str(n["x"]), str(n["y"]))
+        ok("asks to allow notifications")
     n = find("Let alerts ring while", wait=40, must=False)
     if n: shot("battery"); tap("^(ALLOW|Allow)$"); time.sleep(2); tap("^(ALLOW|Allow)$", wait=10, must=True)
     find("Now|All clear|History"); shot("guard-home"); ok("guard signed in")
