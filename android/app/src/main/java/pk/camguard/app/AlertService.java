@@ -150,7 +150,7 @@ public class AlertService extends Service {
     @SuppressWarnings("deprecation")
     private Notification.Builder builder(String channel) {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, channel) : new Notification.Builder(this);
-        return b.setSmallIcon(R.drawable.ic_shield).setColor(0xFFF5A631);
+        return b.setSmallIcon(R.drawable.ic_shield).setColor(0xFFF5A631).setGroup(channel);       // an alert is never folded together with the quiet "on shift" line
     }
 
     private Notification ongoing() {

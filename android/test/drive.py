@@ -44,7 +44,10 @@ def tap(pat, **k): n = find(pat, **k); sh("input", "tap", str(n["x"]), str(n["y"
 PASSED = []
 def ok(what): PASSED.append(what); print("PASS", what, flush=True)
 def notes(): return sh("dumpsys", "notification", "--noredact")
-def ringing(): return "channel=alarm" in re.sub(r"(?s)mArchive.*|Notification attention state.*|Historical.*", "", notes().split("Notification List:")[-1].split("\n  \n")[0])
+def ringing():
+    n = notes(); live = n.split("mArchive")[0]                # Android's own "ranker_group" header is not an alert; the sound key says what is really playing
+    shown = any("channel=alarm" in r and "ranker_group" not in r.split("Notification(")[0] for r in live.split("NotificationRecord(")[1:])
+    return shown or bool(re.search(r"mSoundNotificationKey=\S*" + re.escape(PKG), n))
 def until(f, what, wait=40):
     end = time.time() + wait
     while time.time() < end:
