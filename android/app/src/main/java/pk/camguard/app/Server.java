@@ -86,7 +86,7 @@ final class Server {
 
     static boolean signedIn(Context c) {
         String k = base(c).isEmpty() ? null : CookieManager.getInstance().getCookie(base(c));
-        return k != null && k.matches("(?s).*\\bcg_session=[^;\\s\"].*");
+        return k != null && k.matches("(?s).*\\bcg_session=\"?[^;\\s\"].*");       // the server puts quotes around some sessions
     }
 
     static boolean same(String base, Uri u) {
