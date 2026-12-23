@@ -1,9 +1,10 @@
 """Drives the installed app on an emulator against the real CamGuard server: connect, sign in, ring while closed and locked, answer.
 Usage (from the repository root, with one emulator running): python android/test/drive.py app.apk"""
 import html, http.cookiejar, json, os, re, signal, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import uiautomator2
 
 APK = sys.argv[1]; OUT = "out"; PKG = "pk.camguard.app"; HOME = "http://127.0.0.1:8000"
-os.makedirs(OUT, exist_ok=True); DATA = tempfile.mkdtemp(); PW = "Night-Watch#2741"; server = None; shots = 0
+os.makedirs(OUT, exist_ok=True); DATA = tempfile.mkdtemp(); PW = "Night-Watch#2741"; server = None; shots = 0; phone = None
 
 
 def sh(*a, ok=False):
@@ -18,7 +19,12 @@ def shot(name):
 
 
 def screen():
-    sh("uiautomator", "dump", "/sdcard/u.xml"); x = sh("cat", "/sdcard/u.xml"); out = []
+    global phone; out = []; x = ""
+    for _ in range(3):                                     # `adb shell uiautomator dump` waits for a still screen, and the live pages are never still
+        try:
+            if phone is None: phone = uiautomator2.connect(); phone.settings["wait_timeout"] = 5; phone.jsonrpc.setConfigurator({"waitForIdleTimeout": 0})
+            x = phone.dump_hierarchy(); break
+        except Exception as e: print("reading the screen again:", type(e).__name__, e, flush=True); phone = None; time.sleep(2)
     for n in re.findall(r"<node [^>]*>", x):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', n)); b = [int(v) for v in re.findall(r"-?\d+", a.get("bounds", "0 0 0 0"))]
         out.append({"t": html.unescape(a.get("text") or a.get("content-desc") or ""), "c": a.get("class", ""), "id": a.get("resource-id", ""), "x": (b[0] + b[2]) // 2, "y": (b[1] + b[3]) // 2})

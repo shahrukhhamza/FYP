@@ -31,7 +31,7 @@ jobs:
         with: { name: camguard-unsigned, path: apk }
       - uses: actions/setup-python@v5
         with: { python-version: "3.11", cache: pip }
-      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q -r requirements.txt
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q -r requirements.txt uiautomator2
       - name: Sign with a throwaway key for the test
         run: |
           keytool -genkeypair -keystore t.jks -storepass testtest -alias t -keyalg RSA -validity 30 -dname CN=test
