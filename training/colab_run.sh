@@ -1,6 +1,7 @@
 #!/bin/bash
 # Trains both models one after the other. Runs on its own, so a refreshed Colab page doesn't stop it.
 # Results are kept in /content/runs and copied to Google Drive every five minutes when Drive is connected.
+which 7z > /dev/null || apt-get install -qq p7zip-full > /dev/null 2>&1
 cd /content; R=/content/runs; D=/content/drive/MyDrive/camguard_runs; mkdir -p $R; H=${WEAPON_HOURS:-3.2}
 [ -d $D/weapon_v4 ] && [ ! -d $R/weapon_v4 ] && cp -r $D/weapon_v4 $D/fight_v2 $R/ 2>/dev/null
 (while true; do sleep 300; [ -d /content/drive/MyDrive ] && mkdir -p $D && rsync -a --exclude 'epoch*.pt' $R/ $D/; done) & S=$!
