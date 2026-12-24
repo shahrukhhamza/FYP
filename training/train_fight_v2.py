@@ -4,7 +4,8 @@
 What is new compared with train_fight.py
   1. The model trains on exactly what the app sees: 5 pictures a second for two seconds. The first version trained on
      smoother video, and lost about 5 points when it ran inside the app.
-  2. More data: AIRTLab (acted fights, plus hugs and claps that look like fights), UBI-Fights and SCVD (CCTV).
+  2. More data: AIRTLab (acted fights, plus hugs and claps that look like fights), UBI-Fights and SCVD (CCTV), RWF-2000 (2,000 CCTV clips,
+     released by its author on Zenodo, CC BY 4.0), Bus Violence (CC BY 4.0) and UCF-Crime (long real CCTV).
   3. Teacher and student: MViT-v2 (large, slow) learns first. S3D (small, runs on a laptop) then learns from the labels and
      from the teacher's opinion of every clip.
 
@@ -65,8 +66,45 @@ def get_scvd(root):
         low = p.lower(); n = os.path.basename(p)
         if n in seen: continue
         seen.add(n); y = 0 if "/normal" in low or "nonviol" in low or "non-viol" in low else 1
-        g = "scvd-" + re.sub(r"[_\-]?\d+$", "", os.path.splitext(n)[0]); g = g if len(g) > 12 else f"scvd-{n}"
-        out.append({"path": p, "y": y, "src": "scvd", "group": g, "part": "test" if "/test" in low else side(g, 0)})
+        out.append({"path": p, "y": y, "src": "scvd", "group": f"scvd-{n}", "part": "train"})     # its own test part is known to share scenes with training, so it is not used as a test
+    return out
+
+
+def zipped(url, d):
+    if not os.path.isdir(d):
+        subprocess.run(["curl", "-fsSL", "--retry", "4", "-o", f"{d}.zip", url], check=True); zipfile.ZipFile(f"{d}.zip").extractall(d); os.remove(f"{d}.zip")
+
+
+def get_rwf(root):
+    """2,000 five-second CCTV clips. The authors' own validation part is kept as a test here."""
+    d = f"{root}/rwf"
+    if not os.path.isdir(d):
+        t = f"{root}/rwf_parts"; os.makedirs(t, exist_ok=True); base = "https://zenodo.org/api/records/15687512/files/RWF-2000.7z"
+        subprocess.run("seq -w 1 13 | xargs -P 4 -I{} curl -fsSL --retry 5 -o %s/RWF-2000.7z.0{} %s.0{}/content" % (t, base), shell=True, check=True)
+        subprocess.run(["7z", "x", "-y", "-bd", f"-o{d}", f"{t}/RWF-2000.7z.001"], check=True, stdout=subprocess.DEVNULL); subprocess.run(["rm", "-r", t])
+    out = []
+    for p in sorted(glob.glob(f"{d}/**/*.avi", recursive=True) + glob.glob(f"{d}/**/*.mp4", recursive=True)):
+        low = p.lower(); y = int("nonfight" not in low); g = "rwf-" + re.sub(r"_\d+$", "", os.path.splitext(os.path.basename(p))[0])      # clips cut from one video share the name before _0, _1 ...
+        out.append({"path": p, "y": y, "src": "rwf", "group": g, "part": "test" if "/val/" in low else side(g, 0)})
+    held = {i["group"] for i in out if i["part"] == "test"}
+    return [i for i in out if i["part"] == "test" or i["group"] not in held]
+
+
+def get_bus(root):
+    d = f"{root}/bus"; zipped("https://zenodo.org/api/records/7044203/files/bus-violence.zip/content", d); out = []
+    for p in sorted(glob.glob(f"{d}/**/*.mp4", recursive=True)): out.append({"path": p, "y": int("noviol" not in p.lower() and "nonviol" not in p.lower()), "src": "bus", "group": None, "part": "train"})
+    return out
+
+
+def get_ucf(root):
+    """Real CCTV: the marked fighting seconds, and short normal recordings."""
+    out = []; base = "https://huggingface.co/datasets/duongve/UCF_crime_extract_event/resolve/main/SubDataset"
+    for n, part in (("Burglary_Explosion_Fighting_UCF_Crime_extract_event_part2", None), ("Training_Normal_Videos_Part_1_under_30s", "train"), ("Training_Normal_Videos_Part_2_under_30s", "train"), ("Testing_Normal_Videos_Anomaly_under_30s", "test")):
+        d = f"{root}/ucf_{n[:28]}"; zipped(f"{base}/{n}.zip", d)
+        for p in sorted(glob.glob(f"{d}/**/*.mp4", recursive=True)):
+            b = os.path.basename(p)
+            if part is None and "fighting" not in b.lower(): continue
+            g = "ucf-" + b.split("_x264")[0]; out.append({"path": p, "y": int(part is None), "src": "ucf", "group": g, "part": part or side(g, .25)})
     return out
 
 
@@ -83,7 +121,7 @@ def windows(job):
             nx += fps / FPS
         k += 1
     v.release()
-    if len(fr) < 5: return None
+    if len(fr) < 6: return None
     starts = [0] if len(fr) <= N else list(range(0, len(fr) - N + 1, 5)); got = []
     for s in starts:
         idx = [min(s + i, len(fr) - 1) for i in range(N)]; y = it["y"]
@@ -107,7 +145,7 @@ def prepare(a):
     cache = f"{a.data}/windows.json"
     if os.path.exists(cache): return json.load(open(cache))
     items = []; old = {(c["src"], c["path"]): c for c in json.load(open(a.split))}
-    for fn in (get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_ubi, get_scvd):
+    for fn in (get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_rwf, get_ucf, get_bus, get_ubi, get_scvd):
         try: got = fn(a.data)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True); continue
         for i in got:
@@ -175,7 +213,7 @@ def fit(kind, m, tr, va, dev, a, epochs, lr, soft=None):
     """Trains one network, saving after every epoch so a stopped run can continue."""
     ck = f"{a.out}/{kind}_ck.pt"; best = f"{a.out}/{kind}_best.pt"; m = m.to(dev); bs = 4 if a.smoke else a.batch if kind == "s3d" else a.batch // 2
     # every source and class counts by the square root of its size, so 2,000 web clips do not drown 200 CCTV clips
-    cnt = collections.Counter((r[2], r[1]) for r in tr); boost = {"surv": 2.0, "ubi": 1.5, "scvd": 1.5}
+    cnt = collections.Counter((r[2], r[1]) for r in tr); boost = {"surv": 2.0, "rwf": 2.0, "ubi": 1.5, "scvd": 1.5, "ucf": 1.5, "bus": .7}
     w = [boost.get(r[2], 1) / cnt[(r[2], r[1])] ** .5 for r in tr]; per = min(len(tr), a.per_epoch); per -= per % bs
     dl = DataLoader(Windows(tr, True, soft), batch_size=bs, sampler=WeightedRandomSampler(w, per), num_workers=a.workers, drop_last=True, pin_memory=dev == "cuda", persistent_workers=a.workers > 0)
     head = [p for n, p in m.named_parameters() if n.startswith(("head", "classifier"))]; ids = {id(p) for p in head}
@@ -209,10 +247,12 @@ def level(p, y, cap=.04):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data_fight"); ap.add_argument("--out", default="out_fight"); ap.add_argument("--split", default=f"{HERE}/results/split.json")
     ap.add_argument("--teacher-epochs", type=int, default=12); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--batch", type=int, default=16); ap.add_argument("--per-clip", type=int, default=3)
-    ap.add_argument("--per-epoch", type=int, default=6000); ap.add_argument("--workers", type=int, default=os.cpu_count()); ap.add_argument("--smoke", action="store_true"); a = ap.parse_args()
+    ap.add_argument("--per-epoch", type=int, default=6000); ap.add_argument("--workers", type=int, default=os.cpu_count()); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--prepare-only", action="store_true"); a = ap.parse_args()
     os.makedirs(a.data, exist_ok=True); os.makedirs(a.out, exist_ok=True); random.seed(7); np.random.seed(7); torch.manual_seed(7); torch.backends.cudnn.benchmark = True
     if a.smoke: a.epochs = a.teacher_epochs = 1; a.per_epoch = 8; a.workers = 0
-    dev = "cuda" if torch.cuda.is_available() else "cpu"; clips = prepare(a); part = {p: [c for c in clips if c["part"] == p] for p in ("train", "val", "test")}
+    dev = "cuda" if torch.cuda.is_available() else "cpu"; clips = prepare(a)
+    if a.prepare_only: print("data ready", len(clips)); return
+    part = {p: [c for c in clips if c["part"] == p] for p in ("train", "val", "test")}
     print("windows", {p: dict(collections.Counter(f"{r[2]}/{r[1]}" for r in flat(v))) for p, v in part.items()}, flush=True)
     assert not {c["group"] for c in part["test"] if c["group"]} & {c["group"] for c in part["train"] + part["val"] if c["group"]}, "a scene is in both test and training"
     if a.smoke: part = {p: random.sample(v, min(6, len(v))) for p, v in part.items()}

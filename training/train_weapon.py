@@ -12,6 +12,7 @@ Data (all downloaded by this script, no key needed):
   coco    COCO 2017: people with phones, remotes and bottles, and pictures with nothing to report
   kag1    Guns and Knives Detection in CCTV Videos (Kaggle, kruthisb999)
   kag2    Gun Detection (Kaggle, ugorjiir)
+  haris   HARIS Weapon Detection Dataset, Imam Abdulrahman Bin Faisal University (Zenodo 24046984), CC BY-SA 4.0
 
 Honest numbers: tests are the official sohas test pictures, one whole CCTV camera (Cam5) that is never trained on, and our
 own shop clips (tools: test_weapon.py). Training pictures that are near-copies of a test picture are removed.
@@ -137,6 +138,24 @@ def kaggle(root, smoke):
     return out
 
 
+def haris(root, smoke):
+    d = f"{root}/haris"
+    if not os.path.isdir(d): zipfile.ZipFile(get("https://zenodo.org/api/records/24046984/files/haris-weapon-dataset.zip/content", f"{root}/haris.zip")).extractall(d)
+    out = []
+    for p in sorted(glob.glob(f"{d}/**/images/**/*.*", recursive=True)):
+        t = os.path.splitext(p.replace("/images/", "/labels/"))[0] + ".txt"
+        if not p.lower().endswith((".jpg", ".jpeg", ".png")) or not os.path.exists(t): continue
+        b = [(int(x[0]), *box(x[1:])) for x in (l.split() for l in open(t)) if len(x) >= 5 and x[0] in "01"]; out.append((p, b, "train", "haris"))
+    return out
+
+
+def box(v):
+    """YOLO box, or a polygon turned into its box."""
+    v = list(map(float, v))
+    if len(v) == 4: return v
+    x, y = v[0::2], v[1::2]; return (min(x) + max(x)) / 2, (min(y) + max(y)) / 2, max(x) - min(x), max(y) - min(y)
+
+
 def code(p):
     f = cv2.imread(p, cv2.IMREAD_REDUCED_GRAYSCALE_4)
     if f is None: return None
@@ -145,7 +164,7 @@ def code(p):
 
 def build(a):
     items = []
-    for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle)):
+    for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle, haris)):
         try: got = fn(a.data, a.smoke); items += got; print(fn.__name__, len(got), flush=True)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True)
     with ThreadPoolExecutor(8) as ex: codes = list(ex.map(code, [i[0] for i in items]))
