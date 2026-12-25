@@ -52,6 +52,21 @@ The **Response** page shows how fast guards were sent, answered and arrived, the
 
 Guard accounts: create an account with the role **Security guard (phone app)**, then put that username in the guard's profile (Setup, Guards). Guards sign in at `/staff` and see only the alerts sent to them.
 
+## Human in the loop
+The AI finds, a person decides, and those decisions improve the AI. A person is involved in three places:
+
+1. **During an incident.** An alert goes to a guard, but a person says if it is real. Nothing goes to the police without a person.
+2. **After it.** Every fight or weapon alert that was decided becomes a labelled example by itself. On **Review**, staff can also report an event the AI missed (it saves the last 10 to 30 seconds of that camera), correct an answer, and check the moments the AI was unsure about. Those come first because they teach it the most.
+3. **Before a new model runs.** An administrator downloads the answered clips, trains with them, and uploads the new `fight.pt`. CamGuard compares it with the running model on clips that were kept back from training. It can only go live if it finds at least as many fights, has no more false alarms, is better in one of the two, and an administrator approves it. "Go back" returns to the model before.
+
+Good to know:
+- About one in three fight and normal clips is kept for testing and is never in the download. Clips from one camera within ten minutes stay on the same side, so the test is not a copy of the training. The comparison needs at least 5 fights and 5 normal clips; that is a small test, so collect more before trusting it.
+- "Can't tell" and "Something else real" are not used for training.
+- Saving unsure moments is off until an administrator turns it on, because it stores video of people when there was no alert. The time limit for old videos also deletes these clips.
+- People see the clips with faces blurred. The download has visible faces, because a model has to learn from what the camera sees. Only an administrator can download it and it is written to the evidence log.
+- Weapon answers are in the download too, but a real weapon needs a box drawn around it first, and a new weapon model is installed by hand in `weights/`. Training itself does not run inside the app: it needs a graphics card (the Colab notebook in `training/`).
+- Drills are never counted.
+
 ## Ring a guard's phone when it is locked
 
 1. The administrator opens @BotFather in Telegram, creates a bot, and pastes its token in Setup, Site, Telegram. The group chat id is optional.
@@ -83,6 +98,7 @@ Full-width layout: a slim left rail on desktop, a bottom bar on phones, light an
 | Simulator (`#sim`) | Benchmark: injects known faults (blackout, cover, blur, move, glare, frozen, loop, noise) into test clips and compares CamGuard with a simple baseline (recall, false alarms, time to detect, cameras per core). Also "Cut video" on a live camera to test offline alerts. |
 | Evidence (`#log`) | The hash-chained log with an integrity banner, including clip problems. |
 | Guard app (`/staff`) | Works on a phone (bottom tabs) and on a laptop (sidebar, two columns). **Now**: the alert sent to them with sound and vibration, snapshot, live view, On my way, I'm there, Real or Normal, checklist, Under control, call the control room, Need backup; when calm, an all-clear card, shift stats, today's rounds and a hold-for-2-seconds silent SOS. **Cameras**: their own cameras live (they cannot open others). **Report**: report something with a type, place, photo and note; it reaches the control room as an alert. **History**: alerts answered, average time to scene, a weekly chart and past alerts. **Me**: On duty / Break / Off (guards on break are sent last, off shift never), area, radio, shift, backup guard, light or dark. |
+| Review (`#review`) | Where people teach the AI: moments it was unsure about, everything already checked, how often each detection was right on this site, and the steps to approve a new model. See Human in the loop. |
 | Response (`#response`) | Response times, real vs normal, false-alarm reasons and each guard's record for today, 7 or 30 days. |
 | Owner page (`/owner`) | Phone page for the owner or warden: site status, recent alerts, and a call-the-duty-phone button. |
 
@@ -96,11 +112,11 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 
 ## Files
 - `app.py`: the FastAPI server, camera threads, incidents, cases, playbooks and all routes.
-- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `telegram.py` (rings guards' phones), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `simulator.py` (benchmark).
+- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `telegram.py` (rings guards' phones), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `review.py` (human in the loop: answers, training download, comparing and approving models), `simulator.py` (benchmark).
 - `static/`: `index.html`, `app.css`, `app.js` (core, Command Center, incident), `pages.js` (all other screens), `staff.html`, `owner.html`. No build step.
 - `samples/cam1.mp4`, `samples/cam2.mp4`: test clips used by the simulator.
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
-- Data (created on first run, not shared): `data/users.db`, `data/secret.key`, `data/settings.json`, `data/cameras.json`, `data/guards.json`, `data/incidents.json`, `data/cases.json`, `data/playbooks.json`, `data/staffwatch.json`, `data/health.json`, `data/vault.jsonl`, `data/snaps/`, `data/clips/`.
+- Data (created on first run, not shared): `data/users.db`, `data/secret.key`, `data/settings.json`, `data/cameras.json`, `data/guards.json`, `data/incidents.json`, `data/cases.json`, `data/playbooks.json`, `data/staffwatch.json`, `data/health.json`, `data/vault.jsonl`, `data/snaps/`, `data/clips/`, `data/reviews.json`, `data/review/`, `data/models/`.
 
 ## Fight model
 
@@ -134,7 +150,8 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 4. Draw a zone on the scene camera. Walk into it: the alarm bar sounds in the control room and the guard's phone rings at the same moment. On the phone press On my way, I'm there, then Real or Normal. Watch the tracker move on the incident page.
 5. At the desk camera, look at your phone or close your eyes: the operator sees "Are you there?", and if nobody presses "I'm here", the supervisor gets a staff alert.
 6. Say Real on an alert: backup is alerted, a case opens. Close it with what was done, then open the case and print the report.
-7. Open Response for the times, and run the Simulator benchmark and a Response drill.
+7. Open Review: show the decided alerts, report a missed event, and the New model tab, to explain the human in the loop.
+8. Open Response for the times, and run the Simulator benchmark and a Response drill.
 
 ## Limits to say honestly
 - SMS, phone calls and the police step are simulated. Telegram is real once a bot token is set. It needs internet on the CamGuard computer and on the guard's phone; without internet only the open guard page rings.

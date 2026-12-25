@@ -107,7 +107,7 @@ function eventText(e) {
 
 /* ---------- live video and snapshots: one <img> per slot, kept between renders so streams never restart ---------- */
 const media = new Map();
-const SRC = { map: (v) => '/sitemap?v=' + v, still: (id) => '/still/' + id + '?t=' + Date.now(), snap: (id) => '/snap/' + id, clip: (id, n) => `/clip/${id}/${n}`, frame: (id) => '/frame/' + id, report: (id) => `/api/cases/${id}/report`, page: (p) => '/' + p, ...(window.PV_SRC || {}) };
+const SRC = { map: (v) => '/sitemap?v=' + v, still: (id) => '/still/' + id + '?t=' + Date.now(), snap: (id) => '/snap/' + id, clip: (id, n) => `/clip/${id}/${n}`, frame: (id) => '/frame/' + id, rclip: (id, n) => `/review-clip/${id}/${n}`, report: (id) => `/api/cases/${id}/report`, page: (p) => '/' + p, ...(window.PV_SRC || {}) };
 const FPS_LIVE = 4;
 function liveImg(cam) {
   /* Short requests for the newest picture, about 4 per second. An MJPEG stream would hold a connection open per
@@ -346,6 +346,7 @@ function appsList() {
     { k: 'alerts', n: 'Alerts', i: 'siren', g: ['#FFC94D', '#F08A24'], go: '#response', show: can('view'), d: 'History and response times', match: ['response'], menu: [] },
     { k: 'staff', n: 'Staff Watch', i: 'desk', g: ['#B98CFF', '#7C4DDB'], go: '#staff', show: can('view') && staffRelevant(), badge: staffBad, d: 'Is the control room awake', match: ['staff'], menu: [] },
     { k: 'cases', n: 'Cases', i: 'folder', g: ['#45D6BC', '#13917A'], go: '#cases', show: can('audit'), d: 'Incidents and evidence', match: ['cases', 'case', 'log'], menu: [['Cases', '#cases'], ['Evidence log', '#log']] },
+    { k: 'review', n: 'Review', i: 'eye', g: ['#7CC7FF', '#4B5BD6'], go: '#review', show: can('decide'), badge: (S && S.to_review) || 0, d: 'Check the AI and teach it', match: ['review'], menu: [] },
     { k: 'people', n: 'People', i: 'people', g: ['#5BD68F', '#16884A'], go: '#setup/people', show: can('users') || isAdmin(), d: 'Guards and sign-in accounts', match: ['person', 'setup/people'], menu: [] },
     { k: 'drills', n: 'Drills', i: 'lab', g: ['#FF92C6', '#D6457F'], go: '#sim', show: can('view'), d: 'Practise a response', match: ['sim'], menu: [] },
     { k: 'settings', n: 'Settings', i: 'gear', g: ['#A9B4C2', '#5B6878'], go: '#setup/golive', show: isAdmin(), d: 'Go-live check, site, alerts', match: ['setup/golive', 'setup/site', 'setup/advanced', 'playbooks'], menu: [['Go-live check', '#setup/golive'], ['Site and alerts', '#setup/site'], !solo() && ['Playbooks', '#playbooks'], ['Roles and tools', '#setup/advanced']] },
@@ -381,7 +382,7 @@ function nav() {
     <div class="sbsite"><span class="ws">${esc(initials(S && S.site || 'C'))}</span><span class="grow" style="min-width:0"><b class="ellip">${esc(S && S.site || 'Your site')}</b><small><i></i>${esc((S && S.profile_label) || 'Live')} · ${solo() ? 'one guard' : 'team'}</small></span></div>
     <nav class="sbnav" aria-label="Main">
       <div class="sbsec">Monitor</div>${sbItem('#home', 'home', 'Home', k === 'home')}${it('console')}${A.cameras ? sbItem(A.cameras.go, 'cam', 'Cameras', k === 'cameras', camN || '') : ''}${it('staff')}
-      <div class="sbsec">Records</div>${it('alerts', 'Alert history')}${it('cases')}${A.people ? sbItem(A.people.go, 'people', 'People', k === 'people', onDuty || '') : ''}${it('drills')}
+      <div class="sbsec">Records</div>${it('alerts', 'Alert history')}${it('cases')}${it('review')}${A.people ? sbItem(A.people.go, 'people', 'People', k === 'people', onDuty || '') : ''}${it('drills')}
     </nav><span class="grow"></span>
     ${rd && !rd.ready && k !== 'settings' ? `<a class="sbready" href="#setup/golive"><span><b>Go-live check</b><em>${rd.done}/${rd.total}</em></span><i><s style="width:${Math.round(100 * rd.done / rd.total)}%"></s></i></a>` : ''}
     ${A.settings ? sbItem(A.settings.go, 'gear', 'Settings', k === 'settings') + setSubs : ''}
@@ -826,17 +827,18 @@ function mountPlayers(root) {
   for (const [k, p] of players) if (!used.has(k)) { p.stop(); players.delete(k); }
 }
 function makePlayer(id) {
+  const own = /^[um]/.test(id), pic = own ? SRC.rclip : SRC.clip;      // clips of the Review page are kept apart from alert clips
   const el = document.createElement('div'); el.className = 'player';
   el.innerHTML = `<div class="vid contain"><img alt="Incident clip"><div class="ov"><span class="pill">${ic('film')}Clip · faces blurred</span></div></div><div class="bar"><button aria-label="Play or pause">${ic('pause')}</button><span class="tc tnum">0.0 s</span><div class="scrub"><div class="tr"></div><div class="fill"></div><div class="mk"></div></div></div>`;
   const img = el.querySelector('img'), btn = el.querySelector('button'), tc = el.querySelector('.tc'), fill = el.querySelector('.fill'), mk = el.querySelector('.mk'), sc = el.querySelector('.scrub'), pill = el.querySelector('.pill');
   let meta = null, n = 0, playing = true, t = null; const cache = [];
-  const show = () => { if (!meta) return; img.src = cache[n] ? cache[n].src : SRC.clip(id, n); const tt = meta.t[n] || 0; tc.textContent = (tt >= 0 ? '+' : '') + tt.toFixed(1) + ' s'; fill.style.width = (100 * n / Math.max(1, meta.frames - 1)) + '%'; };
+  const show = () => { if (!meta) return; img.src = cache[n] ? cache[n].src : pic(id, n); const tt = meta.t[n] || 0; tc.textContent = (tt >= 0 ? '+' : '') + tt.toFixed(1) + ' s'; fill.style.width = (100 * n / Math.max(1, meta.frames - 1)) + '%'; };
   const loop = () => { if (playing && meta) { n = (n + 1) % meta.frames; show(); } };
-  api('/api/clip/' + id).then((m) => {
+  api((own ? '/api/review/clip/' : '/api/clip/') + id).then((m) => {
     if (m.error) { tc.textContent = m.error; return; }
-    meta = m; const zero = m.t.findIndex((x) => x >= 0); mk.style.left = (100 * Math.max(0, zero) / Math.max(1, m.frames - 1)) + '%';
+    meta = m; const zero = m.t.findIndex((x) => x >= 0); mk.style.left = (100 * Math.max(0, zero) / Math.max(1, m.frames - 1)) + '%'; if (own) mk.style.display = 'none';      // nothing was detected in these
     if (m.unmasked) pill.innerHTML = ic('eye') + 'Clip · faces visible (logged)';
-    for (let i = 0; i < m.frames; i++) { const im = new Image(); im.src = SRC.clip(id, i); cache.push(im); }
+    for (let i = 0; i < m.frames; i++) { const im = new Image(); im.src = pic(id, i); cache.push(im); }
     show(); t = setInterval(loop, 1000 / (m.fps || 5));
   });
   btn.onclick = () => { playing = !playing; btn.innerHTML = ic(playing ? 'pause' : 'play'); };

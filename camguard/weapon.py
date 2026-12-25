@@ -12,6 +12,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPON_WORDS = ("gun", "pistol", "handgun", "rifle", "firearm", "weapon", "knife", "shotgun")
 COCO_WEAPON_LIKE = {"knife", "baseball bat", "scissors"}
 CONF = 0.35
+UNSURE = 0.2                              # weaker sightings raise nothing, but a person can be asked about them
 
 
 class WeaponPlugin:
@@ -22,6 +23,7 @@ class WeaponPlugin:
         self.name = "no model loaded"
         self.warning = ""
         self.votes = {}
+        self.faint = 0.0                                      # best sighting in the last picture, also below CONF
         try:
             from ultralytics import YOLO
         except Exception as e:                                # package missing
@@ -51,15 +53,16 @@ class WeaponPlugin:
         if self.model is None:
             return []
         try:
-            res = self.model.predict(bgr, imgsz=416, conf=CONF, verbose=False)[0]
+            res = self.model.predict(bgr, imgsz=416, conf=UNSURE if self.kind == "custom" else CONF, verbose=False)[0]
         except Exception as e:                                # a detector error must never stop the rest of the system
             self.warning = f"detector error ({type(e).__name__}: {e}); weapon detector paused"
             self.model, self.kind = None, "none"
             return []
-        out = []
+        out = []; self.faint = 0.0
         for b in res.boxes:
             label = res.names[int(b.cls)]
-            if self._is_weapon(label):
+            if self._is_weapon(label): self.faint = max(self.faint, float(b.conf))
+            if self._is_weapon(label) and float(b.conf) >= CONF:
                 out.append({"label": label, "conf": round(float(b.conf), 2), "box": [int(v) for v in b.xyxy[0].tolist()]})
         return out
 
