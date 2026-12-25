@@ -15,7 +15,8 @@ grace time, an ESCALATION to the supervisor. Every second is added to the shift 
 """
 import time
 from collections import deque
-from .vision import in_poly, eyes_open
+from .vision import in_poly, haar_eyes_open
+from . import eyes
 
 DEFAULTS = {"sleep_s": 20, "away_s": 60, "phone_s": 20, "look_s": 30, "grace_s": 20}
 STATES = ("attentive", "away", "asleep", "phone", "looking")
@@ -46,7 +47,7 @@ def judge(people, phones, bgr, zone=None, w=1, h=1):
         head_down = nose[2] > 0.3 and nose[1] > sh_y - 0.08 * sw
         if face_gone or head_down: return "asleep", box, None
         if nose[2] > 0.4 and abs(nose[0] - (ls[0] + rs[0]) / 2) > 0.55 * sw: return "looking", box, None
-    eo = eyes_open(bgr, kp)
+    eo = eyes.eyes_open(bgr, kp) if eyes.ready() else haar_eyes_open(bgr, kp)
     return ("closed_eyes" if eo is False else "attentive"), box, eo
 
 

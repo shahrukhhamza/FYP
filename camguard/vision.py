@@ -60,8 +60,8 @@ def blur_faces(bgr, boxes=None):
     return out
 
 
-def eyes_open(bgr, kp):
-    """kp: 17x3 pose keypoints. Looks for open eyes in the eye band. None if the face is not clear enough to judge."""
+def haar_eyes_open(bgr, kp):
+    """The older eye check, only used when the face files in weights/ are missing. kp: 17x3 pose keypoints. Looks for open eyes in the eye band. None if the face is not clear enough to judge."""
     nose, le, re_ = kp[0], kp[1], kp[2]
     if min(nose[2], le[2], re_[2]) < 0.5: return None
     d = max(8.0, abs(float(le[0] - re_[0])))
