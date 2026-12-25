@@ -14,7 +14,7 @@ their own test part, split by scene. Training clips that look like a copy of any
 scored once, after the epoch and the alarm level are chosen on validation clips.
 
 Usage:  python train_fight_v2.py --out out_fight [--teacher-epochs 12] [--epochs 20] [--smoke]     (run it again to resume)"""
-import argparse, collections, csv, glob, hashlib, json, os, random, re, subprocess, time, zipfile
+import argparse, collections, csv, fcntl, glob, hashlib, json, os, random, re, subprocess, time, zipfile
 from concurrent.futures import ProcessPoolExecutor
 import cv2
 import numpy as np
@@ -147,6 +147,12 @@ def windows(job):
 
 
 def prepare(a):
+    """One at a time: the training may start while the preparation is still running, and then it waits for it."""
+    with open(f"{a.data}/prepare.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX); return prepare_all(a)
+
+
+def prepare_all(a):
     cache = f"{a.data}/windows.json"
     if os.path.exists(cache): return json.load(open(cache))
     items = []; old = {(c["src"], c["path"]): c for c in json.load(open(a.split))}
