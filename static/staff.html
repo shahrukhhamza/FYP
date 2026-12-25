@@ -438,14 +438,10 @@ PAGE.history = () => {
 function kv(ic, k, v) { return `<div class="grow gkv"><span class="ic">${svg(ic)}</span><div class="tx"><b>${esc(k)}</b></div><span class="v">${v}</span></div>`; }
 let PHONE = null, PLINK = '';
 async function loadPhone() { try { const r = await fetch('/api/my/phone'); if (!r.ok) return; const was = PHONE && PHONE.linked; PHONE = await r.json(); if (PHONE.linked && !was) PLINK = ''; if (TAB === 'me') render(); } catch (e) { /* offline */ } }
-async function linkPhone() { const r = await fetch('/api/my/phone', { method: 'POST' }); const j = await r.json().catch(() => ({})); if (!j.link) return toast(j.error || 'Could not make a link'); PLINK = j.link; render(true); }
-async function unlinkPhone() { await fetch('/api/my/phone', { method: 'POST', body: fd({ off: 1 }) }); toast('This phone will not ring any more'); loadPhone(); }
-async function testPhone() { const r = await fetch('/api/my/phone/test', { method: 'POST' }); const j = await r.json().catch(() => ({})); toast(j.error || 'Lock your phone now. It rings in 10 seconds.'); }
 function phoneCard() {
   const p = PHONE; if (!p || !p.guard) return '';
-  const say = p.linked ? 'On. Alerts ring through Telegram and repeat until you press On my way.' : !p.ready ? 'Off. Ask the administrator to connect Telegram in Setup.' : PLINK ? 'Open the link on this phone and press Start in Telegram. It works for 15 minutes.' : 'Off. You only hear alerts while this page is open.';
-  const btn = p.linked ? `<div class="gtwo" style="grid-template-columns:1fr 1fr"><button class="gbig ghost" style="height:52px;font-size:15px" onclick="testPhone()">Test it</button><button class="gbig ghost" style="height:52px;font-size:15px" onclick="unlinkPhone()">Turn off</button></div>` : !p.ready ? '' : PLINK ? `<a class="gbig" style="height:52px;font-size:15px" href="${esc(PLINK)}" target="_blank" rel="noopener">Open Telegram</a>` : `<button class="gbig" style="height:52px;font-size:15px" onclick="linkPhone()">Turn on</button>`;
-  return `<div class="gcard gpad" style="display:flex;flex-direction:column;gap:10px"><div><b style="font-size:15px">Ring when my phone is locked</b><div class="small muted">${say}</div></div>${btn}</div>`;
+  const say = 'Use the CamGuard app on your phone. This page only rings while it is open.';
+  return `<div class="gcard gpad" style="display:flex;flex-direction:column;gap:10px"><div><b style="font-size:15px">Ring when my phone is locked</b><div class="small muted">${say}</div></div></div>`;
 }
 PAGE.me = () => {
   const g = T.guard || {}, tel = (T.duty_phone || '').replace(/\s/g, '');

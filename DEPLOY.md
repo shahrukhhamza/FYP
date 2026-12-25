@@ -46,5 +46,5 @@ You do not create tables. On first start the app creates `kv`, `users` and `vaul
 ## Things to know
 - **Cameras must be reachable from the server.** A cloud server cannot see an `rtsp://192.168...` camera on your local network. For demos, upload recorded clips or use the laptop webcam locally.
 - **Never put the Supabase password, `SECRET_KEY` or the `.env` file in the repo or in chat.** `.env` is already ignored by git.
-- SMS, phone calls and the police step are simulated. Telegram is real once set up in Setup, Alert delivery.
+- SMS, phone calls and the police step are simulated. Alerts in the CamGuard app are real.
 - The ARM server and Docker build were not run by the author of these files. If the first build fails, send the log (without passwords) and it will be fixed.

@@ -11,7 +11,7 @@ First run: the page shows "Create the administrator". There is no default passwo
 
 Three roles only.
 
-| Role | Watch cameras | Cameras, zones, check files | Confirm or reject alerts, send guards, cases | Evidence log | Playbooks | Staff Watch (all desks) | Site and Telegram settings | Manage users |
+| Role | Watch cameras | Cameras, zones, check files | Confirm or reject alerts, send guards, cases | Evidence log | Playbooks | Staff Watch (all desks) | Site settings | Manage users |
 |---|---|---|---|---|---|---|---|---|
 | Administrator | yes | yes | yes | yes | yes | yes | yes | yes |
 | Control-room operator | yes | yes | yes | yes (read) | no | own desk only | no | no |
@@ -42,7 +42,7 @@ CamGuard AI is sold to control rooms, Safe City monitoring centres and hostels. 
 CamGuard is a response system, not only detection. Every alert runs this loop, and every step is timed and written to the evidence log:
 
 1. **Detected.** A camera rule fires (weapon, climbing, loitering, tamper, sleeping operator, duress...). The control room gets a red alarm bar with a repeating sound on every page.
-2. **Guard alerted, automatically, within a second.** The nearest guard on shift who covers that camera gets it on the guard phone app (photo with faces blurred, place, what to do), and their own phone rings through Telegram, even when locked, if they turned that on (SMS simulated). The control room does not have to click anything first.
+2. **Guard alerted, automatically, within a second.** The nearest guard on shift who covers that camera gets it on the guard phone app (photo with faces blurred, place, what to do), which has the alarm (SMS simulated). The control room does not have to click anything first.
 3. **No answer? Next guard.** If the guard does not press "On my way" within the limit (threat 30 s, suspicious 60 s, camera 120 s; set per playbook), the next guard is sent. If nobody answers, the supervisor and control room are told.
 4. **On the way, on scene.** The guard presses "On my way" then "I'm there". Late arrival is flagged. The control room can also mark these if the guard reported by radio.
 5. **Verdict: real or normal.** The guard on scene (or an operator from the video) says what it was. *Normal* needs a reason (resident, visitor, animal or shadow, drill, camera glitch, other) and the guard stands down. *Real* starts the backup plan at once (supervisor and the playbook list), opens a case, and offers "Alert the police".
@@ -67,19 +67,15 @@ Good to know:
 - Weapon answers are in the download too, but a real weapon needs a box drawn around it first, and a new weapon model is installed by hand in `weights/`. Training itself does not run inside the app: it needs a graphics card (the Colab notebook in `training/`).
 - Drills are never counted.
 
-## Ring a guard's phone when it is locked
+## Ring a guard's phone
 
-1. The administrator opens @BotFather in Telegram, creates a bot, and pastes its token in Setup, Site, Telegram. The group chat id is optional.
-2. Each guard opens the guard page on their phone, taps Me, then Turn on, and presses Start in Telegram. The link is for one guard and works once, for 15 minutes.
-3. Tap Test it, then lock the phone. It should ring in 10 seconds. Turn off battery saving for Telegram if it does not.
-
-When a guard is sent, the alert arrives with a face-blurred photo and an "On my way" button. A reminder repeats every 8 seconds until they press it, another guard is sent, or the alert ends. "I'm there" is the next button. If the control room marks the alert normal, the guard gets a stand-down message. Only the guard who was sent can use the buttons.
+Guards use the CamGuard Android app, which has the alarm. The guard page in a phone's browser shows the same alerts, but it only rings while it is open. The phone must be able to reach the computer that runs CamGuard, for example on the same Wi-Fi.
 
 ## Know when CamGuard stops, and delete old videos
 
 Both are in Settings, Site and alerts, under Running and privacy.
 
-- **Warn me if CamGuard stops:** a computer that is off cannot send anything, so CamGuard calls a free outside service (healthchecks.io) every minute. When the calls stop, that service warns you. Nothing about the site is sent, only the call itself. If Telegram is connected, an administrator can also be told how long CamGuard was off once it starts again.
+- **Warn me if CamGuard stops:** a computer that is off cannot send anything, so CamGuard calls a free outside service (healthchecks.io) every minute. When the calls stop, that service warns you. Nothing about the site is sent, only the call itself.
 - **Delete old videos:** pick how many days to keep the photo and clip of each alert. It is off until you set it. Alerts in a case keep theirs, and the written record always stays. Each deletion is written to the evidence log, so it does not show up as tampering.
 
 ## Screens
@@ -92,8 +88,8 @@ Full-width layout: a slim left rail on desktop, a bottom bar on phones, light an
 | Staff Watch (`#staff`) | Every monitoring-desk camera with the operator, their state (attentive, eyes closed or head down, away from desk, on phone, not facing screens), attention today, and a shift report per day. The operator is nudged on their own screen first ("Are you there?"); only if nobody answers is the supervisor alerted. |
 | Camera Health (`#health`) | Uptime in the last 24 hours, 7-day bars, and lens / frozen / loop / clock checks for every camera. |
 | Cases (`#cases`, `#case/N`) | Confirmed incidents become cases with notes, status, clip, integrity check (log chain, snapshot hash, clip hashes) and a printable report. Unmasking faces needs a written reason, lasts 15 minutes and is logged. |
-| Playbooks (`#playbooks`) | Who is told, in what order and how (Telegram, SMS, call) for threats, camera problems and staff problems. A safety check refuses plans that would wake nobody, and Dry run shows what would happen. |
-| Setup (`#setup/...`) | Site (type, name, duty phone, limits), cameras, guards, accounts, Telegram alerts, roles. Each camera has a role: scene or desk (Staff Watch). |
+| Playbooks (`#playbooks`) | Who is told, in what order and how (CamGuard app, SMS, call) for threats, camera problems and staff problems. A safety check refuses plans that would wake nobody, and Dry run shows what would happen. |
+| Setup (`#setup/...`) | Site (type, name, duty phone, limits), cameras, guards, accounts, roles. Each camera has a role: scene or desk (Staff Watch). |
 | Zones (`#zones/ID`) | Draw on the camera picture: restricted, after hours (with a time window), loitering, entry (tailgating), key areas, and a wall-top line for climbing. |
 | Simulator (`#sim`) | Benchmark: injects known faults (blackout, cover, blur, move, glare, frozen, loop, noise) into test clips and compares CamGuard with a simple baseline (recall, false alarms, time to detect, cameras per core). Also "Cut video" on a live camera to test offline alerts. |
 | Evidence (`#log`) | The hash-chained log with an integrity banner, including clip problems. |
@@ -112,7 +108,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 
 ## Files
 - `app.py`: the FastAPI server, camera threads, incidents, cases, playbooks and all routes.
-- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `telegram.py` (rings guards' phones), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `review.py` (human in the loop: answers, training download, comparing and approving models), `simulator.py` (benchmark).
+- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `review.py` (human in the loop: answers, training download, comparing and approving models), `simulator.py` (benchmark).
 - `static/`: `index.html`, `app.css`, `app.js` (core, Command Center, incident), `pages.js` (all other screens), `staff.html`, `owner.html`. No build step.
 - `samples/cam1.mp4`, `samples/cam2.mp4`: test clips used by the simulator.
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
@@ -154,14 +150,13 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 8. Open Response for the times, and run the Simulator benchmark and a Response drill.
 
 ## Limits to say honestly
-- SMS, phone calls and the police step are simulated. Telegram is real once a bot token is set. It needs internet on the CamGuard computer and on the guard's phone; without internet only the open guard page rings.
+- SMS, phone calls and the police step are simulated. Alerts in the CamGuard app are real. The phone must reach the CamGuard computer.
 - Staff Watch and the activity rules were tested on synthetic clips. They need real footage from a monitoring room and a hostel gate to tune the limits.
 - The fight model missed about 1 in 4 CCTV fights in testing. It has not been tested on our own site's cameras.
 - Eye closure uses Haar cascades, which fail with glasses, poor light or a side view; the system then falls back to head-down and away checks.
 
 ## Security notes (for the report)
 - Run it on a trusted network or behind HTTPS (a reverse proxy). Over plain http the cookie is not encrypted.
-- The Telegram token is stored in `data/settings.json` in plain text.
 - Accounts are local to this machine. There is no email reset: an administrator resets passwords. If the administrator forgot theirs, stop the app and run `python tools/reset_password.py`.
 - Weapon detections need a human to confirm; the model is weaker on our toy gun than on public gun images.
 - Faces in snapshots and clips are blurred by default. Desk cameras are used only for attention checks.

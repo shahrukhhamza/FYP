@@ -448,7 +448,7 @@ function decideButtons(i, big) {
 function askConfirm(id) { askReal(id); }
 async function decide(id, action) {
   const r = await post(`/api/incident/${id}/${action}`);
-  toast(r.error || (action === 'reject' ? 'Marked as not real' : 'Confirmed. ' + cap(r.result || 'Alert sent')));
+  toast(r.error || (action === 'reject' ? 'Marked as not real' : 'Confirmed. The backup plan has started'));
   await refreshState(); applyState(S); rerender();
 }
 function tileOver(c) {
@@ -624,7 +624,7 @@ PAGES.home = function () {
   const feed = S.incidents.slice().sort((a, b) => b.t - a.t).slice(0, 5).map((i) => { const v = verdictOf(i), c = v ? (v[1] === 'ok' ? 'ok' : 'bad') : lvl(i.level)[1]; return `<a class="fd" href="#incident/${i.id}"><span class="tm tnum">${hhmm(i.t)}</span><i style="background:var(--${c})"></i><span class="grow" style="min-width:0"><b class="ellip">${esc(shortTitle(i))}</b><small class="ellip">${esc(i.cam_name)} · ${v ? esc(v[0]) : i.response ? respLine(i) : 'Waiting for a decision'}</small></span></a>`; }).join('');
   const guards = (GUARDS.length ? GUARDS.slice(0, 6) : []).map((g) => { const j = jobOf(g), on = (g.status || 'On shift') === 'On shift', c = j ? 'warn' : on ? 'ok' : 'idle'; return `<div class="gr">${avatar(g.name)}<span class="sd" style="background:var(--${c})"></span><span class="grow" style="min-width:0"><b class="ellip">${esc(g.name)}</b><small style="color:var(--${c})">${j ? esc(STAGES[stageIdx(j.response)][1]) + ' · ' + esc(j.cam_name) : esc(g.status || 'On shift')}</small></span>${g.phone ? `<a class="ib" href="tel:${esc(g.phone)}" title="Call ${esc(g.name)}">${ic('phone')}</a>` : ''}</div>`; }).join('') || `<div class="small muted">No guards added yet.${isAdmin() ? ' <a href="#setup/people">Add guards</a>' : ''}</div>`;
   const issues = cams.filter((c) => c.state === 'offline' || c.state === 'tamper' || c.state === 'warn');
-  const sys = [['Watching', `${st.online} of ${st.total} cameras`, st.online === st.total], ['Needs a look', issues.length ? issues.map((c) => c.name).join(', ') : 'Nothing', !issues.length], ['Phone alerts', S.telegram_bot ? 'On' : 'Not set up', !!S.telegram_bot], ['Evidence log', S.log_ok == null ? 'Checking' : S.log_ok ? 'Checked, intact' : 'Changed by someone', S.log_ok !== false]];
+  const sys = [['Watching', `${st.online} of ${st.total} cameras`, st.online === st.total], ['Needs a look', issues.length ? issues.map((c) => c.name).join(', ') : 'Nothing', !issues.length], ['Guard app', GUARDS.length ? `${GUARDS.filter((g) => g.username).length} of ${GUARDS.length} guards can sign in` : 'No guards yet', GUARDS.length > 0 && GUARDS.every((g) => g.username)], ['Evidence log', S.log_ok == null ? 'Checking' : S.log_ok ? 'Checked, intact' : 'Changed by someone', S.log_ok !== false]];
   return `<div class="hm2"><div class="hmain">
     <div class="hhead"><div><div class="small muted">${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} · ${esc(S.site || '')}</div><h1>${hello}, ${esc(ME.full_name.split(' ')[0])}</h1></div><span class="grow"></span><a class="btn" href="#sim">Start a drill</a><a class="btn primary" href="#live">Open console</a></div>
     ${hero}<div class="kpis">${kpis}</div>
@@ -777,7 +777,7 @@ async function tick(id, n, done) { const r = await post(`/api/incident/${id}/che
 const radios = (name, list, first) => `<div class="opts">${list.map((x, n) => `<label><input type="radio" name="${name}" value="${esc(x)}" ${n === 0 && first ? 'checked' : ''} required>${esc(x)}</label>`).join('')}</div>`;
 function askReal(id) {
   const i = S.incidents.find((x) => x.id === id); if (!i) return;
-  dialog(`<h2>Real incident?</h2><p class="lead">${esc(i.title)}. The backup plan starts at once: the people in the plan are alerted${S.telegram ? ', and the Telegram group gets the photo' : ''}. A case is opened. The police are only contacted if you choose to.</p>
+  dialog(`<h2>Real incident?</h2><p class="lead">${esc(i.title)}. The backup plan starts at once: the people in the plan are alerted. A case is opened. The police are only contacted if you choose to.</p>
     <label class="field"><span>What do you see? (optional)</span><input name="note" placeholder="Two men climbing the east wall"></label>
     <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn bad" type="submit">${ic('siren')}Yes, it is real</button></div>`,
   async (f) => { const r = await post(`/api/incident/${id}/verdict`, { real: 1, note: f.get('note') || '' }); if (r.error) return r.error; toast(r.result); await refreshState(); applyState(S); rerender(); });

@@ -599,7 +599,7 @@ def verify_clips(only=None):
 def send_telegram(inc, who, to=None):
     s = settings()
     if not s["token"] or not s["chat"]:
-        return "not sent: Telegram is not set up (token / chat id missing)"
+        return ""                                                  # the team uses the CamGuard app; this group copy is optional and off
     text = (f"CamGuard AI ALERT ({s['site']})\n{inc['title']}\nLevel: {inc['level']}\nWhy: {inc['detail']}\n"
             f"{'For: ' + to + chr(10) if to else ''}Confirmed by: {who}\nTime: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(inc['t']))}")
     try:
@@ -807,8 +807,7 @@ def readiness(u=Depends(need("view"))):
         item("desk", "A desk camera for Staff Watch", desk, "Point one camera at the operator's desk.", "#setup/cameras", "want"),
         item("guards", f"{len(gs)} guard{'' if len(gs) == 1 else 's'} added", gs, "Guards are who the system dispatches.", "#setup/people"),
         item("cover", "Every camera is covered by a guard", cl and (s.get("mode") == "solo" and gs or all(any(c.name in (g.get('cams') or []) for g in gs) for c in scene)), "Alerts go only to guards who cover the camera.", "#setup/people"),
-        item("phones", "Every guard can sign in on a phone", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
-        item("tg", "Guards' phones ring when locked", bool(s.get("token") and gs and all(bot.linked(g.get("id")) for g in gs if g.get("username"))), "Connect Telegram here, then each guard links their phone on the guard page, under Me.", "#setup/site", "want"),
+        item("phones", "Every guard can sign in to the CamGuard app", gs and all(g.get("username") for g in gs), "Give each guard an app account and set the username on their profile.", "#setup/people"),
         item("duty", "Duty officer phone is set", s.get("duty_phone"), "Shown on the duty page.", "#setup/site", "want"),
         item("watch", "Someone is told if CamGuard stops", bool(s["watch_url"] and beat.ok), "A switched-off computer cannot warn anyone, so a free outside service does it.", "#setup/site", "want"),
         item("keep", f"Old videos are deleted after {s['keep_days']} days" if s["keep_days"] else "Old videos are deleted automatically", s["keep_days"], "Pick how many days to keep them. Cases are always kept.", "#setup/site", "want"),
@@ -1047,6 +1046,7 @@ class LiveHub(escmod.Hub):
     def log_step(self, kind, data):
         if data.get("result") == "delivered" and (data.get("via") in ("sms", "call") or not settings()["token"]):
             data = {**data, "result": "delivered (simulated)"}           # the evidence log must never claim a message that was not sent
+        if data.get("via") == "telegram" and not settings()["token"]: data = {**data, "via": "CamGuard app"}
         vault.add(kind, data)
         txt = data.get("result", "")
         if data.get("to"): txt = f"{data['to']} via {data.get('via', '')}: {txt}".replace(" via : ", ": ")
@@ -1276,7 +1276,7 @@ def response_verdict(iid: int, real: str = Form(""), reason: str = Form(""), not
         return {"ok": True, "result": "Closed as normal activity"}
     if inc["status"] == "pending_confirm":
         inc["status"] = "confirmed"; res = send_telegram(inc, by); inc["result"] = res
-        inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Real incident, confirmed by {by}{' on scene' if r['stage'] == 'verdict' and 'on_scene' in r['t'] else ''}. Backup alerted. Telegram group: {res}"})
+        inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Real incident, confirmed by {by}{' on scene' if r['stage'] == 'verdict' and 'on_scene' in r['t'] else ''}. Backup alerted.{' Telegram group: ' + res if res else ''}"})
         open_case(inc, u); start_escalation(inc)
     else:
         inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Real incident, said {by}"})
@@ -1524,8 +1524,8 @@ def decide(iid: int, action: str, u=Depends(need("decide")), reason: str = Form(
         vault.add("decision", {"incident": iid, "by": who, "decision": "rejected"}); save_incidents()
         event(inc.get("cam_name", ""), f"{inc['title']}: marked not real by {inc['by']}"); return {"ok": True, "result": "rejected"}
     inc["status"] = "confirmed"; res = send_telegram(inc, who); inc["result"] = res
-    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Confirmed by {inc['by']}. Telegram group: {res}"})
-    vault.add("decision", {"incident": iid, "by": who, "decision": "confirmed", "telegram": res})
+    inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Confirmed by {inc['by']}.{' Telegram group: ' + res if res else ''}"})
+    vault.add("decision", {"incident": iid, "by": who, "decision": "confirmed", **({"telegram": res} if res else {})})
     open_case(inc, u)
     r = inc.get("response")
     if r and not r["verdict"]: resp.set_verdict(r, True, reason or "Seen on video", "", inc["by"])
