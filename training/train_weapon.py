@@ -187,8 +187,10 @@ def build(a):
     for n, (p, b, part, src) in enumerate(out):
         if part == "train" and rnd.random() < .05: part = "val"
         for k in ("images", "labels"): os.makedirs(f"{root}/{part}/{k}", exist_ok=True)
-        os.symlink(os.path.abspath(p), f"{root}/{part}/images/{src}_{n}.jpg")
-        open(f"{root}/{part}/labels/{src}_{n}.txt", "w").write("\n".join("%d %.5f %.5f %.5f %.5f" % t for t in b)); stat[f"{part}/{src}"] += 1
+        for k in range(4 if part == "train" and src == "cctv" else 1):         # real CCTV is what our cameras see, but only 2% of the pictures
+            os.symlink(os.path.abspath(p), f"{root}/{part}/images/{src}_{n}_{k}.jpg")
+            open(f"{root}/{part}/labels/{src}_{n}_{k}.txt", "w").write("\n".join("%d %.5f %.5f %.5f %.5f" % t for t in b))
+        stat[f"{part}/{src}"] += 1
         for t in b: stat[f"{part}/{NAMES[t[0]]}"] += 1
     print(json.dumps(stat, indent=1, sort_keys=True), flush=True); ys = {}
     for t in [d for d in sorted(os.listdir(root)) if d.startswith("test_")] + ["val"]:
@@ -199,17 +201,17 @@ def build(a):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data_weapon"); ap.add_argument("--out", default="out_weapon"); ap.add_argument("--model", default="yolo26s.pt")
     ap.add_argument("--epochs", type=int, default=80); ap.add_argument("--imgsz", type=int, default=640); ap.add_argument("--batch", type=int, default=16)
-    ap.add_argument("--lr", type=float, default=5e-4); ap.add_argument("--resume", action="store_true"); ap.add_argument("--hours", type=float); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--site", help="unpacked training export of CamGuard's Review page"); a = ap.parse_args()
+    ap.add_argument("--lr", type=float, default=1e-4); ap.add_argument("--resume", action="store_true"); ap.add_argument("--hours", type=float); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--site", help="unpacked training export of CamGuard's Review page"); a = ap.parse_args()
     os.makedirs(a.data, exist_ok=True); os.makedirs(a.out, exist_ok=True); a.out = os.path.abspath(a.out)
     from ultralytics import YOLO
     ys, stat = build(a)
     last = f"{a.out}/run/weights/last.pt"
     if a.resume and os.path.exists(last): YOLO(last).train(resume=True)
     else:
-        # guns come in every colour and our cameras hang at an angle: strong colour change and rotation
-        # the automatic choice (MuSGD, 0.01) made both the training error and the test score worse every round
-        YOLO(a.model).train(optimizer="AdamW", lr0=a.lr, warmup_epochs=1, warmup_bias_lr=0, data=ys["val"], epochs=1 if a.smoke else a.epochs, imgsz=160 if a.smoke else a.imgsz, batch=4 if a.smoke else a.batch, project=a.out, name="run", exist_ok=True,
-                            hsv_h=.5, hsv_s=.8, hsv_v=.5, degrees=30, scale=.7, translate=.15, perspective=.0003, mixup=.1, close_mosaic=10, cos_lr=True, patience=20, seed=0, time=a.hours, save_period=5, plots=False)
+        # Measured (diagnose_weapon.py, 6,000 pictures, start 0.50 mAP50): AdamW 5e-4 with strong colour change and rotation 0.28,
+        # 5e-4 with the standard changes 0.38, 1e-4 with strong changes 0.55, 1e-4 with the standard changes 0.62.
+        YOLO(a.model).train(optimizer="AdamW", lr0=a.lr, warmup_epochs=1, warmup_bias_lr=0, data=ys["val"], epochs=1 if a.smoke else a.epochs, imgsz=160 if a.smoke else a.imgsz, batch=4 if a.smoke else a.batch,
+                            project=a.out, name="run", exist_ok=True, close_mosaic=3, cos_lr=True, patience=20, seed=0, time=a.hours, save_period=5, plots=False)
     best = YOLO(f"{a.out}/run/weights/best.pt"); res = {"counts": dict(stat)}
     for t, y in ys.items():
         m = best.val(data=y, imgsz=a.imgsz, plots=False, verbose=False)
