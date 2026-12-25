@@ -80,8 +80,13 @@ def get_rwf(root):
     d = f"{root}/rwf"
     if not os.path.isdir(d):
         t = f"{root}/rwf_parts"; os.makedirs(t, exist_ok=True); base = "https://zenodo.org/api/records/15687512/files/RWF-2000.7z"
-        subprocess.run("seq -w 1 13 | xargs -P 4 -I{} curl -fsSL --retry 5 -o %s/RWF-2000.7z.0{} %s.0{}/content" % (t, base), shell=True, check=True)
-        subprocess.run(["7z", "x", "-y", "-bd", f"-o{d}", f"{t}/RWF-2000.7z.001"], check=True, stdout=subprocess.DEVNULL); subprocess.run(["rm", "-r", t])
+        if not os.path.exists(f"{t}/ok"):
+            subprocess.run("seq -w 1 13 | xargs -P 4 -I{} curl -fsSL --retry 5 -o %s/RWF-2000.7z.0{} %s.0{}/content" % (t, base), shell=True, check=True); open(f"{t}/ok", "w").close()
+        # A few clips have names too long for Linux, so 7z reports an error although the rest is unpacked. Count the clips instead.
+        subprocess.run(["rm", "-rf", f"{d}.tmp"]); r = subprocess.run(["7z", "x", "-y", "-bd", f"-o{d}.tmp", f"{t}/RWF-2000.7z.001"], stdout=subprocess.DEVNULL).returncode
+        n = len(glob.glob(f"{d}.tmp/**/*.avi", recursive=True)) + len(glob.glob(f"{d}.tmp/**/*.mp4", recursive=True)); print("RWF-2000 clips unpacked:", n, "7z code", r, flush=True)
+        if n < 1800: raise RuntimeError(f"only {n} of 2000 clips unpacked")
+        os.rename(f"{d}.tmp", d); subprocess.run(["rm", "-r", t])
     out = []
     for p in sorted(glob.glob(f"{d}/**/*.avi", recursive=True) + glob.glob(f"{d}/**/*.mp4", recursive=True)):
         low = p.lower(); y = int("nonfight" not in low); g = "rwf-" + re.sub(r"_\d+$", "", os.path.splitext(os.path.basename(p))[0])      # clips cut from one video share the name before _0, _1 ...
