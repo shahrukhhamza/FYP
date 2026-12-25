@@ -43,7 +43,7 @@ jobs:
           cores: 3
           ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -feature -Vulkan -camera-back emulated
           script: python android/test/drive.py android/release/CamGuard.apk
       - if: always()
         uses: actions/upload-artifact@v4
