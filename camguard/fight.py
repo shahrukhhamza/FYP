@@ -15,14 +15,18 @@ MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.2280
 PIC_S = 0.17                    # about five pictures a second, as in training
 GAP_S = 3.0                     # a busy computer often pauses for about a second; that must not wipe what was already seen
 HOLE_S = 0.9                    # two seconds with a longer hole look like a sudden jump, so they are not judged
+UNSURE = 0.6                    # from this share of the alarm level a moment is worth asking a person about
 AGAIN_S = 20                    # a fight that stops for this long and starts again is a new alert
 
 
 class FightModel:
     def __init__(self, path=None):
-        self.net = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight")
+        self.net = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight"); self.load(path)
+
+    def load(self, path=None):
+        """Keeps the model that is running when the new file cannot be read. Returns whether it worked."""
         path = path or f"{BASE}/weights/fight.pt"
-        if not os.path.isfile(path): MODEL_ERR["fight.pt"] = "weight file missing"; return
+        if not os.path.isfile(path): MODEL_ERR["fight.pt"] = "weight file missing"; return False
         try:
             import torch
             from torchvision.models.video import s3d
@@ -31,8 +35,14 @@ class FightModel:
             net.load_state_dict({k: v.float() if v.is_floating_point() else v for k, v in c["state"].items()})
             self.dev = "cuda" if torch.cuda.is_available() else "cpu"
             self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
-            self.torch, self.net = torch, net.eval().to(self.dev); MODEL_ERR.pop("fight.pt", None)
-        except Exception as e: MODEL_ERR["fight.pt"] = type(e).__name__
+            self.torch, self.net = torch, net.eval().to(self.dev); MODEL_ERR.pop("fight.pt", None); return True
+        except Exception as e:
+            if self.net is None: MODEL_ERR["fight.pt"] = type(e).__name__
+            return False
+
+    def swap(self, path=None):
+        """Changes the running model between two windows, on the same thread that scores them."""
+        return self.pool.submit(self.load, path).result()
 
     def score(self, frames):
         """0..1: how much this window of BGR frames looks like a fight."""
@@ -47,6 +57,7 @@ class FightWatch:
     def __init__(self, model):
         self.m = model; self.lock = threading.Lock(); self.buf = deque(); self.votes = deque(maxlen=3); self.job = None
         self.next = 0.0; self.crowd = -99.0; self.last_hit = -99.0; self.score = 0.0
+        self.close = None                       # (time, score) of a window that nearly raised an alert, see unsure()
 
     @property
     def on(self): return self.m.net is not None
@@ -78,6 +89,7 @@ class FightWatch:
             try: self.score = self.job.result()
             except Exception as e: self.score = 0.0; MODEL_ERR["fight.pt"] = type(e).__name__
             self.job = None; self.votes.append(self.score >= self.m.level)
+            if self.score >= self.m.level * UNSURE and (self.close is None or self.score > self.close[1]): self.close = (self.close[0] if self.close else now, self.score)
             if sum(self.votes) >= 2:
                 start = now - self.last_hit > AGAIN_S; self.last_hit = now
         if now - self.crowd > 2.0: self.votes.clear(); self.score = 0.0
@@ -85,3 +97,9 @@ class FightWatch:
             w = self.window()
             if w: self.next = now + 1.0; self.job = self.m.pool.submit(self.m.score, w)
         return start
+
+    def unsure(self, now):
+        """The highest score of a moment that looked partly like a fight but raised no alert. Asked once, four seconds later."""
+        if self.close is None or now - self.close[0] < 4: return None
+        s = self.close[1]; self.close = None
+        return None if now - self.last_hit < AGAIN_S else s

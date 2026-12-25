@@ -21,6 +21,7 @@ from camguard.activity import SceneWatch, far_people
 from camguard import upkeep
 from camguard.telegram import API as TG_API, GuardBot
 from camguard.fight import FightModel, FightWatch
+from camguard.review import ANSWERS, ModelGate, Reviews, scorecard
 from camguard import store
 from camguard import playbook as pbmod, escalation as escmod, cases as casemod, simulator, vision, response as resp
 
@@ -74,7 +75,9 @@ verifier = Verifier()
 weapon = WeaponPlugin()
 cams, events = {}, deque(maxlen=300)
 ANALYSE_FPS = 5.0
-fight_model = FightModel()
+SITE_MODEL = f"{DATA}/models/fight.pt"          # a model this site approved on the Review page; without it the one that ships with CamGuard runs
+fight_model = FightModel(SITE_MODEL if os.path.exists(SITE_MODEL) else None)
+if fight_model.net is None: fight_model.load()
 # Real CCTV: ask ffmpeg for RTSP over TCP (no broken frames on Wi-Fi) and give up on a dead camera after 5 s.
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;5000000")
 
@@ -106,6 +109,7 @@ class Grabber:
     def set(self, k, v): return self.cap.set(k, v)
     def release(self): self.alive = False; time.sleep(0.05); self.cap.release()
 PRE_S, POST_S = 5.0, 5.0                       # incident clip: seconds before and after
+BACK_S = 30                                     # how far back a person can report a missed event
 io_lock = threading.Lock()
 
 
@@ -177,6 +181,7 @@ def settings():
     s.setdefault("site", "Main control room"); s.setdefault("duty_phone", "")
     s.setdefault("staff", {}); s.setdefault("scene", {}); s.setdefault("auto_dispatch", True)
     s.setdefault("mode", "team"); s.setdefault("onboarded", False); s.setdefault("keep_days", 0); s.setdefault("watch_url", "")
+    s.setdefault("save_unsure", False)
     return s
 
 
@@ -216,6 +221,11 @@ def load_incidents():
 
 
 threading.Thread(target=_inc_writer, daemon=True).start()
+
+
+# ---------- human in the loop: clips people answered, and new fight models ----------
+reviews = Reviews(lambda: jload(f"{DATA}/reviews.json", {}), lambda x: jsave(f"{DATA}/reviews.json", x, indent=None), f"{DATA}/review", CLIPS)
+gate = ModelGate(fight_model, f"{DATA}/models", reviews, FightModel, lambda: jload(f"{DATA}/models.json", []), lambda x: jsave(f"{DATA}/models.json", x))
 
 
 # ---------- camera health history (hourly uptime, kept 7 days) ----------
@@ -271,6 +281,7 @@ class Cam:
         self.weapon_seen = 0; self.hu_seen = 0; self.hu = deque(maxlen=10); self.weapon_found = []
         self.pose = self.det = None; self.people = []; self.far = []; self.names = ({}, {}); self.crowd = 0; self.fight = FightWatch(fight_model); self.alert_until = 0
         self.ring = deque(maxlen=int(PRE_S * ANALYSE_FPS)); self.recording = {}   # incident id -> frames being collected
+        self.back = deque(maxlen=int(BACK_S * ANALYSE_FPS)); self.faint = deque(maxlen=5); self.asked = {}        # the last half minute, for a missed event; weak weapon sightings
         self.drift0 = None; self.drift = 0.0; self.last_health = time.time(); self.started = time.time()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -405,7 +416,9 @@ class Cam:
     def analyse_scene(self, fr, now, state, text, marks):
         if weapon.model is not None and self.n % 3 == 0:
             found = weapon.detect(fr); self.weapon_found = found
-            if weapon.vote(self.id, bool(found)):
+            seen3 = weapon.vote(self.id, bool(found)); self.faint.append(0.0 if seen3 else weapon.faint)
+            if sum(f > 0 for f in self.faint) >= 2 and now - self.weapon_seen > 20 and not seen3: self.ask("weapon", max(self.faint), now)
+            if seen3:
                 self.weapon_seen = now
                 sig = verifier.signal("weapon", self.id)
                 if sig[0]: self.raise_incident(sig[0], fr)
@@ -441,11 +454,24 @@ class Cam:
                                f"Possible fight. The fight model was {int(self.fight.score * 100)}% sure on {self.name}. A person must check the video.")
             inc["rule"] = "fight"; self.alert_until = now + 4
             self.raise_incident(inc, fr); verifier.signal("posture", self.id)
+        almost = self.fight.unsure(now) if self.fight.on else None
+        if almost: self.ask("fight", almost, now)
         marks += self.scene.marks
         if now < self.alert_until and state == "ok": state, text = "warn", "Suspicious activity"
         if now - self.hu_seen < 3 and state == "ok": state, text = "warn", "Possible hands up"
         if now - self.weapon_seen < 3 and state == "ok": state, text = "warn", "Possible weapon"
         return state, text
+
+    def ask(self, det, score, now):
+        """The AI was not sure enough for an alert. When the site allows it, the last ten seconds wait on the Review page for a person."""
+        if self.demo or now - self.asked.get(det, 0) < 60: return
+        self.asked[det] = now
+        if not settings()["save_unsure"] or not reviews.room_for(det, self.id): return
+        frames = [f for f in self.back if now - f[0] <= 10]
+        if len(frames) < 10: return
+        what = "a fight" if det == "fight" else "a weapon"
+        threading.Thread(target=reviews.add, args=("unsure", det, self.id, self.name, frames), daemon=True,
+                         kwargs={"ai": f"{round(score * 100)}% sure this was {what}, so it raised no alert", "score": round(score, 3), "blur": vision.blur_faces}).start()
 
     def analyse_desk(self, fr, now, state, text, marks):
         self.models()
@@ -498,7 +524,7 @@ class Cam:
             cv2.rectangle(vis, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])), col, 2, cv2.LINE_AA)
         self.jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 72])[1].tobytes()
         small = cv2.imencode(".jpg", cv2.resize(fr, (640, int(640 * h / w))), [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
-        self.ring.append((now, small))
+        self.ring.append((now, small)); self.back.append((now, small))
         for iid, rec in list(self.recording.items()):
             rec["frames"].append((now, small))
             if now - rec["t0"] >= POST_S: del self.recording[iid]; threading.Thread(target=finish_clip, args=(iid, rec), daemon=True).start()
@@ -940,7 +966,7 @@ def state_for(u):
             "site": s["site"], "profile": s["profile"], "profile_label": PROFILES.get(s["profile"], {}).get("label", ""), "mode": s["mode"],
             "map": {"v": s.get("map_v") if os.path.isfile(MAP_PATH) else None, "ratio": s.get("map_ratio", 0.6), "pins": s.get("map_pins", {})},
             "models": {"pose": vision.pick(vision.POSE)[:-3] if not vision.MODEL_ERR.get(vision.pick(vision.POSE)) else "unavailable: " + vision.MODEL_ERR[vision.pick(vision.POSE)]},
-            "log_ok": LOG_OK["ok"], "t": time.time()}
+            "to_review": sum(i["answer"] is None and i["ready"] for i in list(reviews.items.values())), "log_ok": LOG_OK["ok"], "t": time.time()}
 
 
 @app.get("/api/incident/{iid}")
@@ -1396,6 +1422,94 @@ def accuracy(u=Depends(need("view"))):
     return {"fight": m, "app": jload(f"{BASE}/training/results/app_check.json", None), "loaded": fight_model.net is not None}
 
 
+# ---------- human in the loop ----------
+def review_public(i): return {k: v for k, v in i.items() if k not in ("times",)} | {"has_clip": bool(reviews.files(i["key"], True))}
+
+
+@app.get("/api/review")
+def review_get(u=Depends(need("decide"))):
+    inc = list(verifier.incidents.values()); reviews.sync(inc)
+    done = sorted((i for i in list(reviews.items.values()) if i["answer"]), key=lambda i: -i["answered"])[:200]
+    return {"waiting": [review_public(i) for i in reviews.waiting()[:50]], "done": [review_public(i) for i in done], "counts": reviews.counts(), "score": scorecard(inc),
+            "answers": ANSWERS, "save_unsure": settings()["save_unsure"], "back_s": BACK_S, "model": gate.state() if has(u, "settings") else None}
+
+
+@app.get("/api/review/clip/{key}")
+def review_clip(key: str, u=Depends(need("decide"))):
+    it = reviews.items.get(key); n = len(reviews.files(key, True)) if it else 0
+    if not n: return JSONResponse({"error": "This clip was deleted"}, 404)
+    t = it["times"][:n]
+    return {"frames": n, "t": t, "fps": round((n - 1) / (t[-1] - t[0]), 1) if n > 1 and t[-1] > t[0] else ANALYSE_FPS, "unmasked": False}
+
+
+@app.get("/review-clip/{key}/{n}")
+def review_frame(key: str, n: int, u=Depends(need("decide"))):
+    f = reviews.files(key, True) if key in reviews.items else []
+    return FileResponse(f[n], headers={"Cache-Control": "private, max-age=300"}) if 0 <= n < len(f) else JSONResponse({}, 404)
+
+
+@app.post("/api/review/missed")
+def review_missed(cam: str = Form(...), what: str = Form(...), seconds: int = Form(15), note: str = Form(""), u=Depends(need("decide"))):
+    """The AI saw nothing, but a person did."""
+    c = cams.get(cam)
+    if not c: return JSONResponse({"error": "Pick a camera"}, 400)
+    if what not in ("fight", "weapon", "other"): return JSONResponse({"error": "Say what it was"}, 400)
+    if c.demo: return JSONResponse({"error": "The demo camera is not used for training"}, 400)
+    now = time.time(); s = max(5, min(BACK_S, seconds)); frames = [f for f in list(c.back) if now - f[0] <= s]
+    if len(frames) < 10: return JSONResponse({"error": "This camera has no recent picture to save"}, 400)
+    it = reviews.add("missed", what, c.id, c.name, frames, ai="Raised no alert", answer=what, by=u.get("full_name") or u["username"], note=note.strip(), blur=vision.blur_faces, wait=False)
+    vault.add("review", {"clip": it["key"], "cam": c.name, "answer": what, "missed": True, "by": u["username"]})
+    event(c.name, f"Missed event reported by {u.get('full_name') or u['username']}: {ANSWERS[what].lower()}", "warn", "review"); return {"ok": True, "key": it["key"]}
+
+
+@app.post("/api/review/settings")
+def review_settings(save_unsure: str = Form(...), u=Depends(need("settings"))):
+    s = settings(); s["save_unsure"] = save_unsure == "1"; jsave(SET_PATH, s)
+    vault.add("config", {"save_unsure": s["save_unsure"], "by": u["username"]}); return {"ok": True}
+
+
+@app.post("/api/review/item/{key}")
+def review_answer(key: str, answer: str = Form(...), u=Depends(need("decide"))):
+    old = (reviews.items.get(key) or {}).get("answer"); it = reviews.answer(key, answer, u.get("full_name") or u["username"])
+    if not it: return JSONResponse({"error": "No such clip or answer"}, 404)
+    vault.add("review", {"clip": key, "answer": answer, "before": old, "by": u["username"]}); return {"ok": True}
+
+
+@app.delete("/api/review/item/{key}")
+def review_delete(key: str, u=Depends(need("settings"))):
+    if not reviews.remove(key): return JSONResponse({"error": "Clips of alerts are deleted with the alert"}, 400)
+    vault.add("review", {"clip": key, "deleted": True, "by": u["username"]}); return {"ok": True}
+
+
+@app.get("/api/review/export")
+def review_export(u=Depends(need("settings"))):
+    p = f"{DATA}/review/export.zip"
+    with export_lock: n = reviews.export(p); data = open(p, "rb").read(); os.remove(p)
+    vault.add("review_export", {"clips": n, "by": u["username"]})
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="camguard_training_{time.strftime("%Y%m%d")}.zip"', "Cache-Control": "no-store"})
+
+
+export_lock = threading.Lock()
+
+
+@app.post("/api/models/fight")
+def model_upload(file: UploadFile = File(...), u=Depends(need("settings"))):
+    data = file.file.read(200_000_001)
+    if len(data) > 200_000_000: return JSONResponse({"error": "The file is too big for a fight model"}, 400)
+    err = gate.upload(data, u.get("full_name") or u["username"])
+    if err: return JSONResponse({"error": err}, 400)
+    vault.add("model", {"what": "test started", "sha256": sha(data), "by": u["username"]}); return {"ok": True}
+
+
+@app.post("/api/models/fight/{action}")
+def model_action(action: str, u=Depends(need("settings"))):
+    if action not in ("approve", "back"): return JSONResponse({"error": "unknown"}, 404)
+    err = (gate.approve if action == "approve" else gate.back)(u.get("full_name") or u["username"])
+    if err: return JSONResponse({"error": err}, 400)
+    vault.add("model", {"what": "went live" if action == "approve" else "went back", "by": u["username"]})
+    event("CamGuard", "New fight model is live" if action == "approve" else "Went back to the earlier fight model", "info", "system"); return {"ok": True}
+
+
 @app.post("/api/incident/{iid}/{action}")
 def decide(iid: int, action: str, u=Depends(need("decide")), reason: str = Form("")):
     who = u["username"]
@@ -1707,7 +1821,7 @@ beat = upkeep.Heartbeat(f"{DATA}/alive.json", lambda: settings()["watch_url"], w
 
 
 def clean_old(by="CamGuard (automatic)"):
-    days = settings()["keep_days"]; old = upkeep.expired(list(verifier.incidents.values()), cases(), days)
+    days = settings()["keep_days"]; old = upkeep.expired(list(verifier.incidents.values()), cases(), days); reviews.clean(days)
     if not old: return 0
     vault.add("expired", {"incidents": [i["id"] for i in old], "days": days, "by": by})      # logged first: a crash half way must not look like tampering
     for i in old:

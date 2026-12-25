@@ -595,6 +595,92 @@ async function simDrill() { const r = await post('/api/sim/drill', { cam: $('dri
 async function simRun() { const r = await post('/api/sim/run', { trials: 5 }); if (r.error) return toast(r.error); toast('Benchmark started'); ONROUTE.sim(); }
 async function simFault() { const id = $('faultCam').value; const r = await post('/api/sim/fault/' + id, { kind: 'offline' }); toast(r.error || 'Video cut for 8 seconds. Watch the console.'); }
 
+/* ---------- Review: people check the AI, and their answers train the next model ---------- */
+let REV = null, revT = null, revKey = null;
+const REV_DET = { fight: 'Fight', weapon: 'Weapon', robbery: 'Possible robbery', camera_tamper: 'Camera tamper', video_fake: 'Fake video', camera_offline: 'Camera offline', staff: 'Staff Watch', climb: 'Climbing', restricted: 'Restricted area', loiter: 'Loitering', unattended: 'Unattended bag', tailgate: 'Tailgating' };
+ONROUTE.review = () => { REV = null; revKey = null; const load = async () => { if (parts()[0] !== 'review') return; const r = await api('/api/review'); if (r.counts) { REV = r; rerender(); } clearTimeout(revT); revT = setTimeout(load, r.model && r.model.test && r.model.test.state === 'testing' ? 1500 : 6000); }; load(); };
+const revReload = () => { clearTimeout(revT); return api('/api/review').then((r) => { if (r.counts) { REV = r; rerender(); } revT = setTimeout(() => { if (parts()[0] === 'review') revReload(); }, 6000); }); };
+const revChip = (a) => `<span class="chip ${a === 'normal' ? 'ok' : a === 'unclear' ? '' : 'bad'}">${esc(REV.answers[a] || a)}</span>`;
+const revClip = (i) => (i.has_clip ? `<div data-clip="${esc(i.src === 'alert' ? i.key.slice(1) : i.key)}"></div>` : `<div class="banner">${i.ready ? 'This clip was deleted.' : 'The clip is being saved.'}</div>`);
+PAGES.review = function () {
+  const tab = parts()[1] || 'check';
+  let h = `<div class="top"><div><h1>Review</h1><div class="sub">The AI finds, a person decides, and those answers train the next version.</div></div>
+    <div class="acts"><button class="btn primary" onclick="revMissed()">${ic('plus')}Report a missed event</button></div></div>`;
+  if (!REV) return h + '<div class="skeleton" style="height:260px"></div>';
+  const c = REV.counts, tr = c.train, te = c.test, sc = Object.values(REV.score), real = sc.reduce((a, x) => a + x.real, 0), all = real + sc.reduce((a, x) => a + x.normal, 0);
+  h += `<div class="stats" style="margin-bottom:var(--gap)">
+    <div class="stat"><div class="l">Waiting for a person</div><div class="n">${c.waiting}</div><div class="s">moments the AI was unsure about</div></div>
+    <div class="stat"><div class="l">Alerts that were real</div><div class="n">${all ? Math.round(100 * real / all) + '%' : '—'}</div><div class="s">${all ? `${real} of ${all} decided by your team` : 'no alerts decided yet'}</div></div>
+    <div class="stat"><div class="l">Ready for training</div><div class="n">${tr.fight + tr.weapon + tr.normal}</div><div class="s">${plural(tr.fight, 'fight')}, ${plural(tr.weapon, 'weapon')}, ${tr.normal} normal</div></div>
+    <div class="stat"><div class="l">Kept for testing</div><div class="n">${te.fight + te.normal}</div><div class="s">${plural(te.fight, 'fight')}, ${te.normal} normal, never trained on</div></div></div>`;
+  const tabs = [['check', 'To check'], ['done', 'Checked'], ['score', 'How often it was right']]; if (REV.model) tabs.push(['model', 'New model']);
+  h += `<div class="seg" role="group" aria-label="Section" style="margin-bottom:var(--gap)">${tabs.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" onclick="location.hash='#review/${k}'">${l}${k === 'check' && c.waiting ? ` (${c.waiting})` : ''}</button>`).join('')}</div>`;
+  return h + ({ done: revDone, score: revScore, model: revModel }[tab] || revCheck)();
+};
+function revCheck() {
+  const w = REV.waiting, i = w.find((x) => x.key === revKey) || w[0]; revKey = i ? i.key : null;
+  const keep = `<div class="card pad"><div class="section-t">Moments the AI is unsure about</div><p class="small muted" style="margin-bottom:10px">When this is on, ten seconds are saved each time the AI almost raised a fight or weapon alert. These clips teach it the most. They show people, so tell staff and residents, and set how long videos are kept in Settings.</p>
+    ${can('settings') ? `<button class="btn${REV.save_unsure ? '' : ' primary'}" onclick="revUnsure(${REV.save_unsure ? 0 : 1})">${REV.save_unsure ? 'Turn off' : 'Turn on'}</button>` : `<b class="small">${REV.save_unsure ? 'On' : 'Off. An administrator can turn it on.'}</b>`}</div>`;
+  if (!i) return `<div class="split"><div class="card">${emptyState('check', 'Nothing to check', REV.save_unsure ? 'New moments appear here when the AI is unsure. Fight and weapon alerts your team decides are added by themselves.' : 'Fight and weapon alerts your team decides are used by themselves. Turn on unsure moments to teach the AI more.')}</div><div class="side">${keep}</div></div>`;
+  return `<div class="split"><div class="card pad"><div class="row-flex" style="margin-bottom:12px"><b class="grow">${esc(i.cam_name)}</b><span class="muted small">${dateTime(i.t)}</span></div>${revClip(i)}
+    <p style="margin:14px 0 10px"><b>What does this clip show?</b> <span class="muted small">The AI was ${esc(i.ai)}.</span></p>
+    <div class="row-flex" style="flex-wrap:wrap;gap:8px">${Object.entries(REV.answers).map(([k, l]) => `<button class="btn" onclick="revAnswer('${esc(i.key)}','${k}')">${esc(l)}</button>`).join('')}</div>
+    ${can('settings') ? `<button class="btn small danger" style="margin-top:14px" onclick="revDelete('${esc(i.key)}')">Delete this clip</button>` : ''}</div>
+    <div class="side">${keep}${w.length > 1 ? `<div class="card"><div class="card-h"><h2>Next</h2></div><div class="list">${w.filter((x) => x !== i).slice(0, 8).map((x) => `<a class="item" href="#review/check" onclick="revKey='${esc(x.key)}';rerender();return false"><span class="grow t">${esc(x.cam_name)}</span><span class="s">${REV_DET[x.det] || esc(x.det)} · ${ago(x.t)}</span></a>`).join('')}</div></div>` : ''}</div></div>`;
+}
+function revDone() {
+  if (!REV.done.length) return `<div class="card">${emptyState('eye', 'Nothing checked yet', 'Fight and weapon alerts that your team marks real or normal are listed here, with the missed events you report.')}</div>`;
+  const from = { alert: 'Alert', unsure: 'AI was unsure', missed: 'AI missed it' };
+  return `<div class="tbl-wrap"><table class="tbl c3"><thead><tr><th>When</th><th>Camera</th><th>From</th><th>A person said</th><th>Used for</th><th></th></tr></thead><tbody>${REV.done.map((i) => `<tr><td class="tnum">${dateTime(i.t)}</td><td class="lead"><b>${esc(i.cam_name)}</b>${i.note ? `<div class="small muted">${esc(i.note)}</div>` : ''}</td><td>${from[i.src]}</td>
+    <td>${revChip(i.answer)}<div class="small muted">${esc(i.by)}</div></td><td class="small">${!i.ready ? 'Being saved' : !i.has_clip ? 'Clip deleted' : i.answer === 'other' || i.answer === 'unclear' ? 'Not used' : i.part === 'test' ? 'Testing' : i.exported ? 'Training (downloaded)' : 'Training'}</td><td><button class="btn small" onclick="revOpen('${esc(i.key)}')">Look again</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function revScore() {
+  const rows = Object.entries(REV.score).sort((a, b) => b[1].real + b[1].normal - a[1].real - a[1].normal);
+  if (!rows.length) return `<div class="card">${emptyState('eye', 'No alerts decided yet', 'When your team marks alerts real or normal, this shows how often each detection was right on your own cameras. Drills are not counted.')}</div>`;
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Detection</th><th>Alerts decided</th><th>Real</th><th>Normal activity</th><th>Right</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td><b>${esc(REV_DET[k] || cap(k.replace(/_/g, ' ')))}</b></td><td class="tnum">${r.real + r.normal}</td><td class="tnum">${r.real}</td><td class="tnum">${r.normal}</td><td class="tnum">${Math.round(100 * r.real / (r.real + r.normal))}%</td></tr>`).join('')}</tbody></table></div>
+    <p class="small muted" style="margin-top:12px">From alerts on this site only. It shows false alarms, not what the AI missed. Report missed events so they are not lost.</p>`;
+}
+function revModel() {
+  const m = REV.model, t = m.test, c = REV.counts.train, enough = m.have.fight >= m.need && m.have.normal >= m.need;
+  const line = (n, r) => `<tr><td><b>${n}</b></td><td class="tnum">${r.tp} of ${r.tp + r.fn}</td><td class="tnum">${r.fp} of ${r.fp + r.tn}</td></tr>`;
+  const table = (x) => `<div class="tbl-wrap" style="margin:12px 0"><table class="tbl"><thead><tr><th>Fight model</th><th>Fights found</th><th>False alarms</th></tr></thead><tbody>${line('Running now', x.old)}${line('New', x.new)}</tbody></table></div>`;
+  const step = (n, title, body) => `<div class="card pad"><div class="section-t">${n}. ${title}</div>${body}</div>`;
+  return `<div class="stack">
+    ${step(1, 'Download the training clips', `<p class="small muted" style="margin-bottom:10px">${c.fight + c.weapon + c.normal} answered clips with their labels. Faces are visible in them, so keep the file private. The download is written to the evidence log.</p><button class="btn" onclick="revExport()" ${c.fight + c.weapon + c.normal ? '' : 'disabled'}>${ic('file')}Download</button>`)}
+    ${step(2, 'Train', '<p class="small muted">Run the training notebook with these clips added to the public ones. The steps are in READ_ME.txt inside the download.</p>')}
+    ${step(3, 'Test the new fight model', `<p class="small muted" style="margin-bottom:10px">Both models watch the clips that were kept back: ${m.have.fight} of at least ${m.need} fights and ${m.have.normal} of at least ${m.need} normal clips. ${enough ? 'More clips give a fairer test.' : 'Check more clips to unlock the test.'}</p>
+      ${t && t.state === 'testing' ? `<div class="meter"><i style="width:${Math.round(t.progress * 100)}%;background:var(--accent)"></i></div><p class="small muted" style="margin-top:8px">Testing ${Math.round(t.progress * 100)}%</p>` : `<label class="btn" ${enough ? '' : 'aria-disabled="true" style="opacity:.5;pointer-events:none"'}>${ic('upload')}Choose fight.pt<input type="file" accept=".pt" class="hide" ${enough ? '' : 'disabled'} onchange="revUpload(this.files[0])"></label>`}
+      ${t && t.state === 'failed' ? `<div class="banner bad" style="margin-top:12px">The test stopped (${esc(t.error)}). Upload the file again.</div>` : ''}${t && t.state === 'done' ? table(t) : ''}`)}
+    ${step(4, 'Approve', t && t.state === 'done' ? (t.better ? `<p class="small" style="margin-bottom:10px">The new model is better on your clips. It replaces the running one only when you approve it.</p><button class="btn primary" onclick="revApprove()">${ic('check')}Approve and put it live</button>` : '<p class="small">The new model is not better on your clips, so it cannot go live. Collect more answers and train again.</p>') : '<p class="small muted">A new model goes live only when it finds at least as many fights with no more false alarms, improves one of the two, and an administrator approves it.</p>')}
+    <div class="card pad"><div class="section-t">Running now</div><p class="small">${!m.loaded ? 'No fight model is loaded.' : m.custom ? 'A model approved on this site.' : 'The model that came with CamGuard.'}</p>${m.custom ? '<button class="btn small" style="margin-top:8px" onclick="revBack()">Go back to the model before</button>' : ''}
+      ${m.log.length ? `<div class="list" style="margin-top:12px">${m.log.map((x) => `<div class="item"><span class="grow t">${esc(x.what)}</span><span class="s">${esc(x.by)} · ${dateTime(x.t)}</span></div>`).join('')}</div>` : ''}</div></div>`;
+}
+async function revAnswer(key, a) { const r = await post('/api/review/item/' + key, { answer: a }); if (r.error) return toast(r.error); toast('Saved: ' + REV.answers[a]); revKey = null; await revReload(); }
+function revOpen(key) {
+  const i = REV.done.find((x) => x.key === key); if (!i) return;
+  dialog(`<h2>${esc(i.cam_name)}</h2><p class="lead">${dateTime(i.t)}. The answer here is only for training. It does not change the alert.</p><div id="revPl">${revClip(i)}</div>
+    <fieldset class="field" style="border:0;padding:0;margin-inline:0;margin-top:14px"><legend>What does this clip show?</legend>${Object.entries(REV.answers).map(([k, l]) => `<label class="row-flex small" style="gap:8px;padding:6px 0"><input type="radio" name="answer" value="${k}" ${k === i.answer ? 'checked' : ''}>${esc(l)}</label>`).join('')}</fieldset>
+    <div class="foot">${can('settings') && i.src !== 'alert' ? `<button type="button" class="btn danger" onclick="closeDialog();revDelete('${esc(i.key)}')">Delete clip</button>` : ''}<button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">Save</button></div>`,
+  async (f) => { const r = await post('/api/review/item/' + key, { answer: f.get('answer') }); if (r.error) return r.error; toast('Saved'); await revReload(); });
+  const box = $('revPl').querySelector('[data-clip]'); if (box) { const p = makePlayer(box.dataset.clip); box.replaceWith(p.el); $('dlg').addEventListener('close', () => p.stop(), { once: true }); }
+}
+function revMissed() {
+  const cs = S.cams.filter((c) => !c.demo && c.state !== 'offline'); if (!cs.length) return toast('Add a camera first');
+  dialog(`<h2>What did the AI miss?</h2><p class="lead">Do this right after it happened: only the last ${REV ? REV.back_s : 30} seconds of video can be saved. This does not send a guard.</p>
+    <label class="field"><span>Camera</span><select name="cam">${cs.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+    <label class="field"><span>What happened</span><select name="what"><option value="fight">A fight</option><option value="weapon">A weapon</option><option value="other">Something else</option></select></label>
+    <label class="field"><span>How much to save</span><select name="seconds"><option value="10">Last 10 seconds</option><option value="20" selected>Last 20 seconds</option><option value="30">Last 30 seconds</option></select></label>
+    <label class="field"><span>Note (optional)</span><input name="note" maxlength="300"></label><div class="err" id="dErr"></div>
+    <div class="foot"><button type="button" class="btn" onclick="closeDialog()">Cancel</button><button class="btn primary" type="submit">Save the clip</button></div>`,
+  async (f) => { const r = await post('/api/review/missed', f); if (r.error) return r.error; toast('Saved. The next model can learn from it.'); await revReload(); });
+}
+async function revUnsure(on) { const r = await post('/api/review/settings', { save_unsure: on }); if (r.error) return toast(r.error); toast(on ? 'Unsure moments are saved from now on' : 'Turned off'); await revReload(); }
+function revDelete(key) { confirmDialog('Delete this clip?', 'The video and its answer are removed from this computer. This cannot be undone.', 'Delete', async () => { const r = await api('/api/review/item/' + key, { method: 'DELETE' }); toast(r.error || 'Deleted'); await revReload(); }); }
+function revExport() { confirmDialog('Download clips with visible faces?', 'The file is for training only. Keep it private and delete it afterwards.', 'Download', async () => { location.href = '/api/review/export'; }); }
+async function revUpload(file) { if (!file) return; toast('Uploading...'); const r = await post('/api/models/fight', { file }); if (r.error) toast(r.error); await revReload(); if (!r.error) ONROUTE.review(); }
+function revApprove() { confirmDialog('Put the new model live?', 'All cameras use it from now on. You can go back at any time.', 'Approve', async () => { const r = await post('/api/models/fight/approve'); toast(r.error || 'The new model is live'); await revReload(); }); }
+function revBack() { confirmDialog('Go back?', 'All cameras use the earlier fight model again.', 'Go back', async () => { const r = await post('/api/models/fight/back'); toast(r.error || 'The earlier model is running'); await revReload(); }); }
+
 /* ---------- My account ---------- */
 const PERM_TEXT = { view: 'watch cameras', cameras: 'manage cameras and zones', check: 'check files', decide: 'confirm alerts and alert the police', audit: 'read cases and the evidence log', settings: 'change site settings', users: 'manage accounts and guards', playbooks: 'edit playbooks', staff: 'see every Staff Watch desk' };
 PAGES.account = function () {
