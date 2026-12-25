@@ -602,9 +602,9 @@ PAGES.review = function () {
     <div class="stat"><div class="l">Alerts that were real</div><div class="n">${all ? Math.round(100 * real / all) + '%' : '—'}</div><div class="s">${all ? `${real} of ${all} decided by your team` : 'no alerts decided yet'}</div></div>
     <div class="stat"><div class="l">Ready for training</div><div class="n">${tr.fight + tr.weapon + tr.normal}</div><div class="s">${plural(tr.fight, 'fight')}, ${plural(tr.weapon, 'weapon')}, ${tr.normal} normal</div></div>
     <div class="stat"><div class="l">Kept for testing</div><div class="n">${te.fight + te.normal}</div><div class="s">${plural(te.fight, 'fight')}, ${te.normal} normal, never trained on</div></div></div>`;
-  const tabs = [['check', 'To check'], ['done', 'Checked'], ['score', 'How often it was right']]; if (REV.model) tabs.push(['model', 'New model']);
+  const tabs = [['check', 'To check'], ['done', 'Checked'], ['score', 'How often it was right'], ['results', 'Test results']]; if (REV.model) tabs.push(['model', 'New model']);
   h += `<div class="seg" role="group" aria-label="Section" style="margin-bottom:var(--gap)">${tabs.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" onclick="location.hash='#review/${k}'">${l}${k === 'check' && c.waiting ? ` (${c.waiting})` : ''}</button>`).join('')}</div>`;
-  return h + ({ done: revDone, score: revScore, model: revModel }[tab] || revCheck)();
+  return h + ({ done: revDone, score: revScore, results: revResults, model: revModel }[tab] || revCheck)();
 };
 function revCheck() {
   const w = REV.waiting, i = w.find((x) => x.key === revKey) || w[0]; revKey = i ? i.key : null;
@@ -628,6 +628,14 @@ function revScore() {
   if (!rows.length) return `<div class="card">${emptyState('eye', 'No alerts decided yet', 'When your team marks alerts real or normal, this shows how often each detection was right on your own cameras. Drills are not counted.')}</div>`;
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Detection</th><th>Alerts decided</th><th>Real</th><th>Normal activity</th><th>Right</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td><b>${esc(REV_DET[k] || cap(k.replace(/_/g, ' ')))}</b></td><td class="tnum">${r.real + r.normal}</td><td class="tnum">${r.real}</td><td class="tnum">${r.normal}</td><td class="tnum">${Math.round(100 * r.real / (r.real + r.normal))}%</td></tr>`).join('')}</tbody></table></div>
     <p class="small muted" style="margin-top:12px">From alerts on this site only. It shows false alarms, not what the AI missed. Report missed events so they are not lost.</p>`;
+}
+function revResults() {
+  if (!ACC) { api('/api/accuracy').then((r) => { ACC = r; rerender(); }); return '<div class="skeleton" style="height:220px"></div>'; }
+  const t = ACC.summary; if (!t) return `<div class="card">${emptyState('eye', 'No test results', 'The file training/results/summary.json is missing.')}</div>`;
+  const of = (a, b) => a == null ? 'Not counted' : `<b>${a} of ${b}</b> <span class="muted">(${Math.round(100 * a / b)}%)</span>`;
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Detection</th><th>Tested on</th><th>Found</th><th>False alarms</th></tr></thead><tbody>${t.rows.map((r) => `<tr><td class="lead"><b>${esc(r.name)}</b>${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ''}</td><td class="small">${esc(r.clips)}</td><td class="tnum">${of(r.found, r.of)}</td><td class="tnum">${of(r.false, r.normal)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="card pad" style="margin-top:var(--gap)"><div class="section-t">Not measured on real video yet</div><ul class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.8">${t.not_measured.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+    <p class="small muted" style="margin-top:12px">Tested before going live, on clips the models did not learn from. Last updated ${esc(t.updated)}. These tests are small, so a few clips change the percentages a lot. That is why a person confirms every alert.</p>`;
 }
 function revModel() {
   const m = REV.model, t = m.test, c = REV.counts.train, enough = m.have.fight >= m.need && m.have.normal >= m.need;

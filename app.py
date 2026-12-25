@@ -1419,7 +1419,8 @@ def demo(on: str = Form("1"), u=Depends(need("dispatch"))):
 def accuracy(u=Depends(need("view"))):
     """Test results saved when the fight model was trained. Shown as they are, or as missing."""
     m = jload(f"{BASE}/training/results/metrics.json", None)
-    return {"fight": m, "app": jload(f"{BASE}/training/results/app_check.json", None), "loaded": fight_model.net is not None}
+    return {"fight": m, "app": jload(f"{BASE}/training/results/app_check.json", None), "loaded": fight_model.net is not None,
+            "summary": jload(f"{BASE}/training/results/summary.json", None)}
 
 
 # ---------- human in the loop ----------

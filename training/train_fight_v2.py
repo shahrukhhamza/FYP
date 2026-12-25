@@ -119,13 +119,21 @@ def get_ucf(root):
     return out
 
 
+def look(fr):
+    """256 bits that say how the video looks, to find copies."""
+    g = np.mean([cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (17, 16), interpolation=cv2.INTER_AREA).astype(np.float32) for f in fr[::4]], axis=0)
+    return (g[:, 1:] > g[:, :-1]).flatten()
+
+
 def windows(job):
     """Cuts one video into two-second windows at 5 pictures a second. Each window is saved as one tall JPEG."""
-    it, out, limit = job; cv2.setNumThreads(1); v = cv2.VideoCapture(it["path"]); fps = v.get(cv2.CAP_PROP_FPS) or 25; fps = fps if 5 <= fps <= 120 else 25
+    it, out, limit = job; cv2.setNumThreads(1); name = hashlib.md5(it["path"].encode()).hexdigest()[:16]
+    v = cv2.VideoCapture(it["path"]); fps = v.get(cv2.CAP_PROP_FPS) or 25; fps = fps if 5 <= fps <= 120 else 25
     lab = None
     if it.get("ann"): lab = [int(float(r[0])) for r in csv.reader(open(it["ann"])) if r and re.match(r"^[\d.]+$", r[0])]
     fr, at, k, nx = [], [], 0, 0.0
-    while len(fr) < 600 and v.grab():
+    most = 150 if it["part"] == "train" and not it.get("ann") else 600          # training takes only a few pieces of a long video, so half a minute is enough
+    while len(fr) < most and v.grab():
         if k >= nx:
             ok, f = v.retrieve()
             if ok: fr.append(cv2.resize(f, (SIDE, SIDE), interpolation=cv2.INTER_AREA)); at.append(k)
@@ -145,11 +153,10 @@ def windows(job):
     if it["part"] == "train" and lab: got = [g for g in got if g[1]][:limit * 2] + [g for g in got if not g[1]][:limit]
     elif it["part"] == "train": got = got[:limit]
     else: got = sorted(got)[:12]
-    name = hashlib.md5(it["path"].encode()).hexdigest()[:16]; res = []
+    res = []
     for n, (idx, y) in enumerate(got):
         p = f"{out}/{name}_{n}.jpg"; cv2.imwrite(p, np.vstack([fr[i] for i in idx]), [cv2.IMWRITE_JPEG_QUALITY, 88]); res.append((p, y))
-    g = np.mean([cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (17, 16), interpolation=cv2.INTER_AREA).astype(np.float32) for f in fr[::4]], axis=0)
-    return res, (g[:, 1:] > g[:, :-1]).flatten()
+    return res, look(fr[:150])
 
 
 def prepare(a):

@@ -61,3 +61,8 @@ def test_a_file_that_runs_code_is_refused(rv, tmp_path):
 def test_review_page_routes(sign_in):
     op = sign_in("operator"); assert op.get("/api/review/clip/nothing").status_code == 404
     assert op.post("/api/review/missed", data={"cam": "nothing", "what": "fight"}).status_code == 400
+
+
+def test_results_shown_to_the_panel_are_complete(sign_in):
+    t = sign_in("operator").get("/api/accuracy").json()["summary"]
+    assert t["not_measured"] and all(0 <= r["found"] <= r["of"] and (r["false"] is None or 0 <= r["false"] <= r["normal"]) and r["clips"] for r in t["rows"])
