@@ -70,6 +70,12 @@ def get_scvd(root):
     return out
 
 
+def get_site(d):
+    """Clips people answered on CamGuard's Review page (its training export, unpacked). Never a test here: the app tests on the ones it kept back."""
+    return [{"path": f"{d}/clips/{os.path.basename(r['clip'])}", "y": int(r["label"] == "fight"), "src": "site", "group": f"site-{r['camera']}-{r['time'][:13]}", "part": side(f"site-{r['camera']}-{r['time'][:13]}", 0)}
+            for r in csv.DictReader(open(f"{d}/labels.csv"))]
+
+
 def zipped(url, d):
     if not os.path.isdir(d):
         subprocess.run(["curl", "-fsSL", "--retry", "4", "-o", f"{d}.zip", url], check=True); zipfile.ZipFile(f"{d}.zip").extractall(d); os.remove(f"{d}.zip")
@@ -153,11 +159,11 @@ def prepare(a):
 
 
 def prepare_all(a):
-    cache = f"{a.data}/windows.json"
+    cache = f"{a.data}/windows{'_site' if a.site else ''}.json"
     if os.path.exists(cache): return json.load(open(cache))
     items = []; old = {(c["src"], c["path"]): c for c in json.load(open(a.split))}
-    for fn in (get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_rwf, get_ucf, get_bus, get_ubi, get_scvd):
-        try: got = fn(a.data)
+    for fn in ((get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_rwf, get_ucf, get_bus, get_ubi, get_scvd)) + ((get_site,) if a.site else ()):
+        try: got = fn(a.site if fn is get_site else a.data)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True); continue
         for i in got:
             if "part" not in i: i["part"] = old.get((i["src"], os.path.basename(i["path"])), {}).get("part", "train")
@@ -257,6 +263,7 @@ def level(p, y, cap=.04):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data_fight"); ap.add_argument("--out", default="out_fight"); ap.add_argument("--split", default=f"{HERE}/results/split.json")
+    ap.add_argument("--site", help="unpacked training export of CamGuard's Review page")
     ap.add_argument("--teacher-epochs", type=int, default=12); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--batch", type=int, default=16); ap.add_argument("--per-clip", type=int, default=3)
     ap.add_argument("--per-epoch", type=int, default=6000); ap.add_argument("--workers", type=int, default=os.cpu_count()); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--prepare-only", action="store_true"); a = ap.parse_args()
     os.makedirs(a.data, exist_ok=True); os.makedirs(a.out, exist_ok=True); random.seed(7); np.random.seed(7); torch.manual_seed(7); torch.backends.cudnn.benchmark = True

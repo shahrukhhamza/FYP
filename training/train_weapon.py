@@ -149,6 +149,11 @@ def haris(root, smoke):
     return out
 
 
+def site(d):
+    """False weapon alarms from CamGuard's Review page: pictures without a weapon."""
+    return [(p, [], "train", "site") for p in sorted(glob.glob(f"{d}/weapon_none/*.jpg"))]
+
+
 def box(v):
     """YOLO box, or a polygon turned into its box."""
     v = list(map(float, v))
@@ -167,6 +172,7 @@ def build(a):
     for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle, haris)):
         try: got = fn(a.data, a.smoke); items += got; print(fn.__name__, len(got), flush=True)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True)
+    if a.site: got = site(a.site); items += got; print("site", len(got), flush=True)
     with ThreadPoolExecutor(8) as ex: codes = list(ex.map(code, [i[0] for i in items]))
     keep = [(i, c) for i, c in zip(items, codes) if c is not None]
     T = np.array([c for i, c in keep if i[2] != "train"]); POP = np.array([bin(i).count("1") for i in range(256)], np.uint8); seen = set(); out = []; copies = 0
@@ -193,7 +199,7 @@ def build(a):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data_weapon"); ap.add_argument("--out", default="out_weapon"); ap.add_argument("--model", default="yolo26s.pt")
     ap.add_argument("--epochs", type=int, default=80); ap.add_argument("--imgsz", type=int, default=640); ap.add_argument("--batch", type=int, default=16)
-    ap.add_argument("--resume", action="store_true"); ap.add_argument("--hours", type=float); ap.add_argument("--smoke", action="store_true"); a = ap.parse_args()
+    ap.add_argument("--lr", type=float, default=5e-4); ap.add_argument("--resume", action="store_true"); ap.add_argument("--hours", type=float); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--site", help="unpacked training export of CamGuard's Review page"); a = ap.parse_args()
     os.makedirs(a.data, exist_ok=True); os.makedirs(a.out, exist_ok=True); a.out = os.path.abspath(a.out)
     from ultralytics import YOLO
     ys, stat = build(a)
@@ -201,7 +207,8 @@ def main():
     if a.resume and os.path.exists(last): YOLO(last).train(resume=True)
     else:
         # guns come in every colour and our cameras hang at an angle: strong colour change and rotation
-        YOLO(a.model).train(data=ys["val"], epochs=1 if a.smoke else a.epochs, imgsz=160 if a.smoke else a.imgsz, batch=4 if a.smoke else a.batch, project=a.out, name="run", exist_ok=True,
+        # the automatic choice (MuSGD, 0.01) made both the training error and the test score worse every round
+        YOLO(a.model).train(optimizer="AdamW", lr0=a.lr, warmup_epochs=1, warmup_bias_lr=0, data=ys["val"], epochs=1 if a.smoke else a.epochs, imgsz=160 if a.smoke else a.imgsz, batch=4 if a.smoke else a.batch, project=a.out, name="run", exist_ok=True,
                             hsv_h=.5, hsv_s=.8, hsv_v=.5, degrees=30, scale=.7, translate=.15, perspective=.0003, mixup=.1, close_mosaic=10, cos_lr=True, patience=20, seed=0, time=a.hours, save_period=5, plots=False)
     best = YOLO(f"{a.out}/run/weights/best.pt"); res = {"counts": dict(stat)}
     for t, y in ys.items():
