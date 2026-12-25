@@ -134,16 +134,27 @@ def main():
     print("ALL PASSED")
 
 
+def health():
+    """What was alive when the test failed: the emulator, the app, the server."""
+    def run(*a):
+        try: r = subprocess.run(a, capture_output=True, text=True, errors="replace", timeout=20); return (r.stdout + r.stderr).strip()
+        except Exception as e: return type(e).__name__
+    log = [x for x in open(f"{OUT}/logcat.txt", errors="replace") if re.search(r"FATAL|Fatal signal|lowmemorykiller|am_crash|ANR in|WATCHDOG|Process .* has died|" + re.escape(PKG), x)]
+    return "\n".join(["adb: " + run("adb", "devices")[-60:], "emulator: " + run("sh", "-c", "ps axo pid,stat,rss,comm | grep -i qemu"), "memory: " + run("sh", "-c", "free -m | sed -n 2p"), "app: " + run("adb", "shell", "pidof", PKG),
+        "server exit: " + str(server and server.poll()), "log:"] + [x.strip()[:170] for x in log[-12:]])
+
+
 def note(kind, text): print(f"::{kind} title=Phone test::" + text[-3500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A"), flush=True)      # shown on the run's summary page
 
 
 def stuck(*_): raise TimeoutError("the test took more than 15 minutes; the last step above is where it stopped")
 
 
+logcat = subprocess.Popen(["adb", "logcat"], stdout=open(f"{OUT}/logcat.txt", "w"), stderr=subprocess.DEVNULL)
 signal.signal(signal.SIGALRM, stuck); signal.alarm(900)
 try: main(); note("notice", "ALL PASSED\n" + "\n".join(PASSED))
-except BaseException as e: note("error", f"{type(e).__name__}: {e}\nPassed before that:\n" + "\n".join(PASSED)); raise
+except BaseException as e: note("warning", health()); note("error", f"{type(e).__name__}: {e}\nPassed before that:\n" + "\n".join(PASSED)); raise
 finally:
     signal.alarm(0)
-    open(f"{OUT}/logcat.txt", "w").write(subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True, errors="replace").stdout)
+    logcat.kill()
     if server: server.kill()
