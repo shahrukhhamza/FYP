@@ -1,7 +1,7 @@
 """Shared vision helpers: lazy YOLO loading, face blur, zone geometry.
 Every model is optional. If ultralytics or a weight file is missing the feature reports itself as unavailable
 instead of crashing the camera thread."""
-import os, threading
+import json, os, threading
 import cv2
 import numpy as np
 
@@ -13,13 +13,24 @@ _eye = cv2.CascadeClassifier(os.path.join(_HAAR, "haarcascade_eye_tree_eyeglasse
 _load_lock = threading.Lock()
 MODEL_ERR = {}
 # best model first. On our test the larger ones found clearly more people, phones and hands; CAMGUARD_LIGHT=1 picks the
-# small ones, for a slow computer with many cameras
+# small ones, for a slow computer with many cameras. tools/speed_check.py measures the computer and remembers the choice
 PEOPLE, POSE = ("yolo26s.pt", "yolov8n.pt"), ("yolo26s-pose.pt", "yolov8n-pose.pt")
 
 
+SPEED = os.path.join(os.environ.get("DATA_DIR") or f"{BASE}/data", "speed.json")
+
+
+def light():
+    """Whether to use the small models: CAMGUARD_LIGHT (1 or 0) decides, otherwise what the speed check found."""
+    if os.environ.get("CAMGUARD_LIGHT") in ("0", "1"): return os.environ["CAMGUARD_LIGHT"] == "1"
+    try:
+        with open(SPEED) as f: return json.load(f)["light"] is True
+    except (OSError, ValueError, KeyError, TypeError): return False
+
+
 def pick(names):
-    """The file to use: the best one that is there, or the small one when CAMGUARD_LIGHT=1."""
-    order = names[::-1] if os.environ.get("CAMGUARD_LIGHT") == "1" else names
+    """The file to use: the best one that is there, or the small one on a slow computer."""
+    order = names[::-1] if light() else names
     return next((n for n in order if os.path.isfile(f"{BASE}/weights/{n}")), names[-1])
 
 

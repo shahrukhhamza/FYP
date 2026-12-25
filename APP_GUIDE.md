@@ -163,7 +163,7 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 
 ## When the real cameras arrive
 
-1. **Setup, Cameras and zones, Add camera.** Pick the brand, type the camera IP, user name and password, press **Test connection**. You see one picture and any problem in plain words. Use the camera's lower-quality stream (substream, 720p) if the laptop is slow.
+1. **Setup, Cameras and zones, Add camera.** Pick the brand, type the camera IP, user name and password, press **Test connection**. You see one picture and any problem in plain words. Use the camera's lower-quality stream (substream, 720p) if the laptop is slow. Run `./run-local.sh check` once (Windows: `run-local.bat check`): it measures the computer, says how many busy cameras it can watch, and picks the accurate or the small models for it.
 2. **Edit zones** for each camera: gate line, restricted areas, after-hours areas, key areas for tamper detection.
 3. Add one desk camera for Staff Watch, and the guards with their phone accounts.
 4. **Setup, Go-live check** lists what is still missing, with a link to fix each item.

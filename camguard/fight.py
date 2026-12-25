@@ -35,7 +35,7 @@ class FightModel:
             net.load_state_dict({k: v.float() if v.is_floating_point() else v for k, v in c["state"].items()})
             self.dev = "cuda" if torch.cuda.is_available() else "cpu"
             self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
-            self.torch, self.net = torch, net.eval().to(self.dev); MODEL_ERR.pop("fight.pt", None); return True
+            self.torch, self.net = torch, net.eval().to(self.dev, memory_format=torch.channels_last_3d); MODEL_ERR.pop("fight.pt", None); return True
         except Exception as e:
             if self.net is None: MODEL_ERR["fight.pt"] = type(e).__name__
             return False
@@ -49,7 +49,7 @@ class FightModel:
         pick = [frames[i] for i in np.linspace(0, len(frames) - 1, self.frames).round().astype(int)]
         x = (np.stack(pick)[..., ::-1].astype(np.float32) / 255 - MEAN) / STD
         with self.torch.inference_mode():
-            return float(self.net(self.torch.from_numpy(x.transpose(3, 0, 1, 2)[None].copy()).to(self.dev)).softmax(1)[0, 1])
+            return float(self.net(self.torch.from_numpy(x.transpose(3, 0, 1, 2)[None].copy()).to(self.dev, memory_format=self.torch.channels_last_3d)).softmax(1)[0, 1])
 
 
 class FightWatch:

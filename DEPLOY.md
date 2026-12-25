@@ -10,6 +10,7 @@
 
 ## 1. Laptop (offline, safest for the demo)
 - Mac or Linux: `./run-local.sh`. Windows: double-click `run-local.bat`. Needs Python 3.10 to 3.12.
+- On a new computer run the speed check once before a demo: `./run-local.sh check`, or `run-local.bat check` on Windows. It picks the models that fit that computer.
 - Open http://localhost:8000. On a phone on the same Wi-Fi or hotspot, open `http://<laptop IP>:8000`. Allow Python through the firewall if asked.
 - First screen creates the administrator. Keep the laptop plugged in and stop it sleeping.
 - Everything is saved in the `data/` folder. To use Supabase instead, copy `.env.example` to `.env` and fill `DATABASE_URL`.
