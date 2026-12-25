@@ -1,10 +1,54 @@
 {
  "updated": "2026-12-25",
  "rows": [
-  {"name": "Fight", "clips": "76 public CCTV clips, watched as the app does (5 pictures a second)", "found": 28, "of": 38, "false": 4, "normal": 38, "note": "Clips from the same video are never in both training and test."},
-  {"name": "Weapon", "clips": "Our own shop clips that were not used in training", "found": 0, "of": 6, "false": 2, "normal": 25, "note": "The weakest part. A new model is being trained. It only replaces this one if it does better on these clips."},
-  {"name": "Hands raised", "clips": "Our own shop clips", "found": 5, "of": 7, "false": 2, "normal": 30, "note": "With the larger body-pose model. The older one found 4 and gave 5 false alarms."},
-  {"name": "Camera covered or blocked", "clips": "Our own shop clips of cloth, paper, tape and hand", "found": 6, "of": 6, "false": null, "normal": null, "note": "False alarms were not counted in this test."}
+  {
+   "name": "Fight",
+   "clips": "76 public CCTV clips, watched as the app does (5 pictures a second)",
+   "found": 28,
+   "of": 38,
+   "false": 4,
+   "normal": 38,
+   "note": "Clips from the same video are never in both training and test."
+  },
+  {
+   "name": "Weapon",
+   "clips": "Our own shop clips that were not used in training",
+   "found": 0,
+   "of": 6,
+   "false": 2,
+   "normal": 25,
+   "note": "The weakest part. A new model is being trained. It only replaces this one if it does better on these clips."
+  },
+  {
+   "name": "Hands raised",
+   "clips": "Our own shop clips",
+   "found": 5,
+   "of": 7,
+   "false": 2,
+   "normal": 30,
+   "note": "With the larger body-pose model. The older one found 4 and gave 5 false alarms."
+  },
+  {
+   "name": "Camera covered or blocked",
+   "clips": "Our own shop clips of cloth, paper, tape and hand",
+   "found": 6,
+   "of": 6,
+   "false": null,
+   "normal": null,
+   "note": "False alarms were not counted in this test."
+  },
+  {
+   "name": "Eyes closed (Staff Watch)",
+   "clips": "488 public face pictures, 120 pixels high (Closed Eyes In The Wild)",
+   "found": 249,
+   "of": 305,
+   "false": 4,
+   "normal": 183,
+   "note": "The older check found 257 but called 46 of the 183 open eyes closed. Smaller faces are still being tested."
+  }
  ],
- "not_measured": ["Restricted area, after hours, loitering, climbing, tailgating and unattended bag: fixed rules on top of person detection, checked on made-up clips only.", "Staff Watch: checked on made-up clips only. It needs video from a real control room."]
+ "not_measured": [
+  "Restricted area, after hours, loitering, climbing, tailgating and unattended bag: fixed rules on top of person detection, checked on made-up clips only.",
+  "The rest of Staff Watch (away from desk, on the phone, head down, not facing the screens): checked on made-up clips only. It needs video from a real control room."
+ ]
 }

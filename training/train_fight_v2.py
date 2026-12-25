@@ -155,7 +155,7 @@ def windows(job):
     else: got = sorted(got)[:12]
     res = []
     for n, (idx, y) in enumerate(got):
-        p = f"{out}/{name}_{n}.jpg"; cv2.imwrite(p, np.vstack([fr[i] for i in idx]), [cv2.IMWRITE_JPEG_QUALITY, 88]); res.append((p, y))
+        p = f"{out}/{name}_{n}.jpg"; cv2.imwrite(p, np.vstack([fr[i] for i in idx]), [cv2.IMWRITE_JPEG_QUALITY, 78]); res.append((p, y))
     return res, look(fr[:150])
 
 

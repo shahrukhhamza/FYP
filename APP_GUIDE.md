@@ -108,7 +108,7 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 
 ## Files
 - `app.py`: the FastAPI server, camera threads, incidents, cases, playbooks and all routes.
-- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `review.py` (human in the loop: answers, training download, comparing and approving models), `simulator.py` (benchmark).
+- `camguard/`: `upkeep.py` (running check, old-video deletion), `detector.py` (tamper), `authenticity.py` (frozen, loop, clock), `weapon.py` and `posture.py` (threat signals), `verify.py` (verification), `vault.py` (hash chain), `auth.py` (accounts), `escalation.py` (Telegram, SMS, calls), `playbook.py`, `cases.py`, `health.py`, `vision.py` (YOLO loading, face blur, eyes), `staffwatch.py` (Staff Watch), `eyes.py` (eyes open or closed), `response.py` (guard dispatch, timing, verdict, close), `activity.py` (suspicious-activity rules), `review.py` (human in the loop: answers, training download, comparing and approving models), `simulator.py` (benchmark).
 - `static/`: `index.html`, `app.css`, `app.js` (core, Command Center, incident), `pages.js` (all other screens), `staff.html`, `owner.html`. No build step.
 - `samples/cam1.mp4`, `samples/cam2.mp4`: test clips used by the simulator.
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
@@ -153,7 +153,7 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 - SMS, phone calls and the police step are simulated. Alerts in the CamGuard app are real. The phone must reach the CamGuard computer.
 - Staff Watch and the activity rules were tested on synthetic clips. They need real footage from a monitoring room and a hostel gate to tune the limits.
 - The fight model missed about 1 in 4 CCTV fights in testing. It has not been tested on our own site's cameras.
-- Eye closure uses Haar cascades, which fail with glasses, poor light or a side view; the system then falls back to head-down and away checks.
+- Eye closure uses Google's MediaPipe face model (`camguard/eyes.py`). On public pictures of clear faces it found 82% of closed eyes and called 2% of open eyes closed (the older check: 84% and 25%). It needs a clear face with about 14 pixels between the eyes; otherwise it gives no answer and the system goes by head-down and away checks.
 
 ## Security notes (for the report)
 - Run it on a trusted network or behind HTTPS (a reverse proxy). Over plain http the cookie is not encrypted.

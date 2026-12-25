@@ -26,7 +26,7 @@ def pictures(d):
 
 def rates(rows, col, limit=None):
     """Share of closed eyes found, share of open eyes called closed, share without an answer."""
-    v = [(r[0], None if r[col] is None else (r[col] >= limit if limit is not None else not r[col])) for r in rows]
+    v = [(r[0], None if r[col] is None else bool(r[col] >= limit if limit is not None else not r[col])) for r in rows]
     c, o = [x for y, x in v if y], [x for y, x in v if not y]
     return {"closed_found": round(sum(x is True for x in c) / max(1, len(c)), 3), "open_called_closed": round(sum(x is True for x in o) / max(1, len(o)), 3),
             "no_answer": round(sum(x is None for _, x in v) / max(1, len(v)), 3), "closed": len(c), "open": len(o)}
@@ -49,7 +49,7 @@ def main():
             if not len(kp) or min(kp[0][:3, 2]) < .5: missed += 1; continue
             kp = kp[0]; rows.append((y, vision.haar_eyes_open(bg, kp), eyes.closed(bg, *kp[:3]), zlib.crc32(os.path.basename(p).encode()) % 2))
         tune, test = [r for r in rows if r[3]], [r for r in rows if not r[3]]
-        best = max(np.arange(.1, .9, .05), key=lambda t: (lambda m: m["closed_found"] - 2 * m["open_called_closed"])(rates(tune, 2, t)))
+        best = max([i / 20 for i in range(2, 18)], key=lambda t: (lambda m: m["closed_found"] - 2 * m["open_called_closed"])(rates(tune, 2, t)))
         res[height] = {"faces_not_found": missed, "old": rates(test, 1), "new": rates(test, 2, eyes.CLOSED), "best_limit_on_other_half": round(float(best), 2), "new_with_best_limit": rates(test, 2, best)}
         print("##", height, json.dumps(res[height]), flush=True)
     json.dump(res, open("eyes_result.json", "w"), indent=1)
