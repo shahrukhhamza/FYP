@@ -1,4 +1,7 @@
-"""Fight detection with a trained video model (weights/fight.pt, made by training/train_fight.py).
+"""Fight detection with a trained video model, made by training/train_fight_v2.py.
+
+Two files can be there: weights/fight_large.pt (MViT-v2, more accurate, about twice the time) and weights/fight.pt (S3D). The large
+one is used unless the speed check found this computer too slow for it.
 
 The model looks at about two seconds of movement, not one picture. It runs about once a second and only while two or
 more people are in view. One window over the alarm level is not enough: two of the last three must agree.
@@ -9,9 +12,9 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
-from .vision import BASE, MODEL_ERR
+from .vision import BASE, FIGHT, MODEL_ERR, pick
 
-MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.22803, 0.22145, 0.216989), np.float32)
+MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.22803, 0.22145, 0.216989), np.float32)      # S3D; MViT uses .45 and .225
 PIC_S = 0.17                    # about five pictures a second, as in training
 GAP_S = 3.0                     # a busy computer often pauses for about a second; that must not wipe what was already seen
 HOLE_S = 0.9                    # two seconds with a longer hole look like a sudden jump, so they are not judged
@@ -25,16 +28,18 @@ class FightModel:
 
     def load(self, path=None):
         """Keeps the model that is running when the new file cannot be read. Returns whether it worked."""
-        path = path or f"{BASE}/weights/fight.pt"
+        path = path or f"{BASE}/weights/{pick(FIGHT)}"
         if not os.path.isfile(path): MODEL_ERR["fight.pt"] = "weight file missing"; return False
         try:
             import torch
-            from torchvision.models.video import s3d
-            c = torch.load(path, map_location="cpu", weights_only=True)
-            net = s3d(weights=None); net.classifier[1] = torch.nn.Conv3d(1024, 2, kernel_size=1)
+            from torchvision.models.video import mvit_v2_s, s3d
+            c = torch.load(path, map_location="cpu", weights_only=True); large = c.get("arch") == "mvit"
+            if large: net = mvit_v2_s(weights=None); net.head[1] = torch.nn.Linear(net.head[1].in_features, 2)
+            else: net = s3d(weights=None); net.classifier[1] = torch.nn.Conv3d(1024, 2, kernel_size=1)
             net.load_state_dict({k: v.float() if v.is_floating_point() else v for k, v in c["state"].items()})
             self.dev = "cuda" if torch.cuda.is_available() else "cpu"
             self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
+            self.mean, self.std = (np.float32(.45), np.float32(.225)) if large else (MEAN, STD)
             self.torch, self.net = torch, net.eval().to(self.dev, memory_format=torch.channels_last_3d); MODEL_ERR.pop("fight.pt", None); return True
         except Exception as e:
             if self.net is None: MODEL_ERR["fight.pt"] = type(e).__name__
@@ -47,7 +52,7 @@ class FightModel:
     def score(self, frames):
         """0..1: how much this window of BGR frames looks like a fight."""
         pick = [frames[i] for i in np.linspace(0, len(frames) - 1, self.frames).round().astype(int)]
-        x = (np.stack(pick)[..., ::-1].astype(np.float32) / 255 - MEAN) / STD
+        x = (np.stack(pick)[..., ::-1].astype(np.float32) / 255 - self.mean) / self.std
         with self.torch.inference_mode():
             return float(self.net(self.torch.from_numpy(x.transpose(3, 0, 1, 2)[None].copy()).to(self.dev, memory_format=self.torch.channels_last_3d)).softmax(1)[0, 1])
 

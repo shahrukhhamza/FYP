@@ -812,7 +812,7 @@ def readiness(u=Depends(need("view"))):
         item("watch", "Someone is told if CamGuard stops", bool(s["watch_url"] and beat.ok), "A switched-off computer cannot warn anyone, so a free outside service does it.", "#setup/site", "want"),
         item("keep", f"Old videos are deleted after {s['keep_days']} days" if s["keep_days"] else "Old videos are deleted automatically", s["keep_days"], "Pick how many days to keep them. Cases are always kept.", "#setup/site", "want"),
         item("auto", "Automatic dispatch is on", s.get("auto_dispatch", True), "The nearest guard is alerted the moment something is raised.", "#setup/site", "want"),
-        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in (vision.pick(vision.PEOPLE), vision.pick(vision.POSE), "weapon.pt", "fight.pt")), "The weights folder needs yolo26s.pt (people and objects), yolo26s-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
+        item("models", "AI models are loaded", all(os.path.isfile(f"{BASE}/weights/{w}") for w in (vision.pick(vision.PEOPLE), vision.pick(vision.POSE), "weapon.pt", vision.pick(vision.FIGHT))), "The weights folder needs yolo26s.pt (people and objects), yolo26s-pose.pt (body pose), fight.pt and weapon.pt.", "", "want"),
     ]
     need_left = [i for i in out if not i["ok"] and i["level"] == "need"]
     return {"items": out, "ready": not need_left, "missing": len(need_left), "done": sum(1 for i in out if i["ok"]), "total": len(out)}

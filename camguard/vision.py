@@ -15,6 +15,7 @@ MODEL_ERR = {}
 # best model first. On our test the larger ones found clearly more people, phones and hands; CAMGUARD_LIGHT=1 picks the
 # small ones, for a slow computer with many cameras. tools/speed_check.py measures the computer and remembers the choice
 PEOPLE, POSE = ("yolo26s.pt", "yolov8n.pt"), ("yolo26s-pose.pt", "yolov8n-pose.pt")
+FIGHT = ("fight_large.pt", "fight.pt")
 
 
 SPEED = os.path.join(os.environ.get("DATA_DIR") or f"{BASE}/data", "speed.json")

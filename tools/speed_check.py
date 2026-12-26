@@ -45,14 +45,15 @@ def main():
     print("Checking the speed of this computer. This takes about a minute.\n", flush=True)
     from camguard.fight import FightModel
     from camguard.weapon import WeaponPlugin
-    frames = pictures(); same = {}; weapon, fight = WeaponPlugin(), FightModel()
+    frames = pictures(); same = {}; weapon = WeaponPlugin()
     if weapon.model is not None: same["weapon"] = middle(weapon.detect, frames)
-    if fight.net is not None:
-        window = [cv2.resize(f, (fight.size, fight.size), interpolation=cv2.INTER_AREA) for f in frames[:11]]        # the size FightWatch.see keeps
-        same["fight"] = middle(lambda f: fight.score(window), frames, 6)
     fit = {}
     for i, name in ((0, "accurate"), (-1, "small")):
-        ms = dict(same)
+        ms = dict(same); there = [n for n in vision.FIGHT if os.path.isfile(f"{BASE}/weights/{n}")]
+        fight = FightModel(f"{BASE}/weights/{there[i]}") if there else None
+        if fight and fight.net is not None:
+            window = [cv2.resize(f, (fight.size, fight.size), interpolation=cv2.INTER_AREA) for f in frames[:11]]        # the size FightWatch.see keeps
+            ms["fight"] = middle(lambda f: fight.score(window), frames, 6)
         for kind, names in (("pose", vision.POSE), ("people", vision.PEOPLE)):
             m = vision.yolo(names[i])
             if m is None: raise SystemExit(f"weights/{names[i]} is missing or cannot be read ({vision.MODEL_ERR.get(names[i])}).")
