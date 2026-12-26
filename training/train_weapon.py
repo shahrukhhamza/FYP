@@ -22,7 +22,7 @@ Honest numbers: tests are the official sohas test pictures, one whole CCTV camer
 own shop clips (tools: test_weapon.py). Training pictures that are near-copies of a test picture are removed.
 
 Usage:  python train_weapon.py --out out_weapon [--model yolo26s.pt] [--epochs 80] [--imgsz 640] [--smoke]"""
-import argparse, collections, csv, glob, json, os, random, shutil, subprocess, urllib.request, zipfile
+import argparse, collections, csv, glob, json, os, random, shutil, socket, subprocess, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 import cv2
@@ -50,6 +50,7 @@ def get(url, dst):
 
 
 def grab(jobs):
+    socket.setdefaulttimeout(60)                  # one picture that never arrives must not stop the training
     def one(j):
         try:
             if not os.path.exists(j[1]): urllib.request.urlretrieve(*j)
