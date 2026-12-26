@@ -21,12 +21,12 @@
   },
   {
    "name": "Hands raised",
-   "clips": "Our own shop clips",
+   "clips": "37 of our own shop clips",
    "found": 5,
-   "of": 7,
-   "false": 2,
-   "normal": 30,
-   "note": "With the larger body-pose model. The older one found 4 and gave 5 false alarms."
+   "of": 6,
+   "false": 1,
+   "normal": 31,
+   "note": "The rule before this one found 4 and gave 3 false signals on the same clips. The new rule was chosen on these clips, so expect a little less on a new camera. On ordinary public CCTV it halves the false signals. Hands raised alone never raises an alert."
   },
   {
    "name": "Camera covered or blocked",

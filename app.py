@@ -18,6 +18,7 @@ from camguard.weapon import WeaponPlugin
 from camguard.auth import Auth, ROLES, SESSION_HOURS, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
+from camguard.posture import hands_up
 from camguard import upkeep
 from camguard.telegram import API as TG_API, GuardBot
 from camguard.fight import FightModel, FightWatch, camera_level
@@ -425,8 +426,7 @@ class Cam:
         self.models()
         if self.n % 2 == 0:
             self.people = self.run_pose(fr, track=True)
-            hu = any(min(k[9][2], k[10][2], k[5][2], k[6][2]) > 0.3 and k[9][1] < (k[5][1] + k[6][1]) / 2 and k[10][1] < (k[5][1] + k[6][1]) / 2
-                     for _, _, k in self.people)
+            hu = any(hands_up(k) for _, _, k in self.people)
             self.hu.append(1 if hu else 0)
             if sum(self.hu) >= 4:                      # sustained for about two seconds
                 if now - self.hu_seen > 30: event(self.name, "Hands raised: a possible signal that needs a person to check", "warn", "posture")

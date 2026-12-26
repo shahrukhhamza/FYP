@@ -101,7 +101,7 @@ Full-width layout: a slim left rail on desktop, a bottom bar on phones, light an
 
 ## What the system detects
 - Camera tampering and fake video (from before): blackout, covered or sprayed lens, blur, moved camera, glare, frozen picture, looped video, clock drift over 10 s, and camera offline.
-- Threats (from before): weapon (YOLOv8 `weights/weapon.pt`) plus hands raised (pose). Two signals together raise the level.
+- Threats (from before): weapon (YOLOv8 `weights/weapon.pt`) plus hands raised (pose). Two signals together raise the level. Hands raised means both forearms point up, the hands are apart and at about shoulder height or higher (`camguard/posture.py`), so drinking or holding a phone with both hands does not count. It found 5 of 6 of our own clips with 1 false signal in 31 others (the rule was chosen on these clips), and on 39 ordinary CCTV recordings (3.2 hours) false signals fell from 26 to 14.
 - Suspicious activity (new): person in a restricted zone, person in an after-hours zone, loitering, tailgating at an entry, climbing over a wall-top line, fight (a trained video model, see Fight model below), unattended bag.
 - Staff Watch (new): from a desk camera, the operator is away from the desk, on the phone (YOLO "cell phone"), asleep or head down, eyes closed (only trusted after open eyes were seen in the last 5 minutes), or not facing the screens. A state must hold for 2 seconds before it counts.
 

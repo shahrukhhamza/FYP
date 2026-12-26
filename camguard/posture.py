@@ -4,6 +4,17 @@ A person is 'kneeling' only if their body height dropped well below THEIR OWN st
 from collections import defaultdict, deque
 import numpy as np
 
+def hands_up(k):
+    """k: one person's 17 body points (x, y, sureness). True when both forearms point up, the hands are apart and about shoulder height or higher.
+    Until December 2026 both wrists only had to be above the shoulders: drinking or holding a phone with two hands did that too,
+    while people who raise their hands just beside the face often keep the wrists a little below the shoulder line."""
+    if min(k[j][2] for j in (5, 6, 7, 8, 9, 10)) < .3: return False
+    gap = lambda a, b: float(np.hypot(k[a][0] - k[b][0], k[a][1] - k[b][1])); wide = gap(5, 6); line = (k[5][1] + k[6][1]) / 2
+    if min(k[11][2], k[12][2]) > .3: wide = max(wide, abs((k[11][1] + k[12][1]) / 2 - line) / 2)          # seen from the side the shoulders look narrow
+    if gap(9, 10) < wide: return False
+    return all(k[e][1] - k[w][1] > max(abs(k[e][0] - k[w][0]), .15 * wide) and k[w][1] < line + .6 * wide for w, e in ((9, 7), (10, 8)))
+
+
 class PostureTracker:
     def __init__(self, model, drop=0.65, min_stand=5, win=10, need=8, hu_need=4):
         self.m, self.drop, self.min_stand, self.win, self.need, self.hu_need = model, drop, min_stand, win, need, hu_need
@@ -24,8 +35,7 @@ class PostureTracker:
             ok = lambda *p: all(x[2] > 0.4 for x in p)
             nose, ls, rs, lw, rw, lh, rh, lk, rk = k[0], k[5], k[6], k[9], k[10], k[11], k[12], k[13], k[14]
             h = float(b[3] - b[1]); f = self.flags[i]
-            sh_y = (ls[1] + rs[1]) / 2   # both wrists above the shoulder line (the nose test missed most real clips: overhead camera, head tilted)
-            hu = bool(lw[2] > 0.3 and rw[2] > 0.3 and ls[2] > 0.3 and rs[2] > 0.3 and lw[1] < sh_y and rw[1] < sh_y)
+            hu = hands_up(k)
             f["hands_up"].append(hu)
             ref = self._stand_ref(self.hist[i])
             kn = False
