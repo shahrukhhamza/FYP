@@ -82,13 +82,20 @@ def zipped(url, d):
         subprocess.run(["curl", "-fsSL", "--retry", "4", "-o", f"{d}.zip", url], check=True); zipfile.ZipFile(f"{d}.zip").extractall(d); os.remove(f"{d}.zip")
 
 
+def fetch(fn, root):
+    """The weapon training uses some of these clips too, at the same time and in the same folder: one download at a time for each source."""
+    os.makedirs(root, exist_ok=True)
+    with open(f"{root}/{fn.__name__}.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX); return fn(root)
+
+
 def get_rwf(root):
     """2,000 five-second CCTV clips. The authors' own validation part is kept as a test here."""
     d = f"{root}/rwf"
     if not os.path.isdir(d):
         t = f"{root}/rwf_parts"; os.makedirs(t, exist_ok=True); base = "https://zenodo.org/api/records/15687512/files/RWF-2000.7z"
         if not os.path.exists(f"{t}/ok"):
-            subprocess.run("seq -w 1 13 | xargs -P 4 -I{} curl -fsSL --retry 5 -o %s/RWF-2000.7z.0{} %s.0{}/content" % (t, base), shell=True, check=True); open(f"{t}/ok", "w").close()
+            subprocess.run("seq -w 1 13 | timeout 5400 xargs -P 4 -I{} curl -fsSL --retry 5 -o %s/RWF-2000.7z.0{} %s.0{}/content" % (t, base), shell=True, check=True); open(f"{t}/ok", "w").close()
         # A few clips have names too long for Linux, so 7z reports an error although the rest is unpacked. Count the clips instead.
         subprocess.run(["rm", "-rf", f"{d}.tmp"]); r = subprocess.run(["7z", "x", "-y", "-bd", f"-o{d}.tmp", f"{t}/RWF-2000.7z.001"], stdout=subprocess.DEVNULL).returncode
         n = len(glob.glob(f"{d}.tmp/**/*.avi", recursive=True)) + len(glob.glob(f"{d}.tmp/**/*.mp4", recursive=True)); print("RWF-2000 clips unpacked:", n, "7z code", r, flush=True)
@@ -200,7 +207,7 @@ def prepare_all(a):
     if os.path.exists(cache): return json.load(open(cache))
     items = []; old = {(c["src"], c["path"]): c for c in json.load(open(a.split))}
     for fn in ((get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_rwf, get_ucf, get_bus, get_ubi, get_scvd, get_meva)) + ((get_site,) if a.site else ()):
-        try: got = fn(a.site if fn is get_site else a.data)
+        try: got = fn(a.site) if fn is get_site else fetch(fn, a.data)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True); continue
         for i in got:
             if "part" not in i: i["part"] = old.get((i["src"], os.path.basename(i["path"])), {}).get("part", "train")

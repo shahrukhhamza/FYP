@@ -45,7 +45,7 @@ COCO_MAP = {43: 1, 67: 2, 65: 2, 39: 2, 76: 2, 78: 2}                    # knife
 
 
 def get(url, dst):
-    if not os.path.exists(dst): subprocess.run(["curl", "-fsSL", "--retry", "4", "-o", dst + ".part", url], check=True); os.replace(dst + ".part", dst)
+    if not os.path.exists(dst): subprocess.run(["timeout", "3600", "curl", "-fsSL", "--retry", "4", "-o", dst + ".part", url], check=True); os.replace(dst + ".part", dst)
     return dst
 
 
@@ -173,11 +173,11 @@ def simuletic(root, smoke):
 def normal_cctv(root, smoke):
     """Normal CCTV without a weapon, from the fight model's training clips. Looking at the false alarms showed shoes, bags, dark sleeves
     and empty hands seen from above, which the other sources hardly have. Only clips marked normal, and never a test clip."""
-    from train_fight_v2 import get_rwf, get_ucf, get_airt
+    from train_fight_v2 import fetch, get_rwf, get_ucf, get_airt
     from train_fight import get_surv
     d = f"{root}/normal"; os.makedirs(d, exist_ok=True); clips = []; f = os.path.join(os.path.dirname(root.rstrip("/")) or ".", "fight"); os.makedirs(f, exist_ok=True)
     for fn in (get_rwf, get_ucf, get_airt, get_surv):
-        try: clips += fn(f)
+        try: clips += fetch(fn, f)
         except Exception as e: print("!! SKIPPED clips", fn.__name__, type(e).__name__, e, flush=True)
     # the surveillance clips are the app's false alarm test: their pictures are only used to remove copies of them
     jobs = [(c["path"], f"{d}/{c['src']}_{n}", "ref" if c["src"] == "surv" else "train", 2 if c["src"] == "airt" else 3) for n, c in enumerate(clips) if c["src"] == "surv" or (not c["y"] and c["part"] == "train")]
