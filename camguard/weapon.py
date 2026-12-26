@@ -14,6 +14,7 @@ WEAPON_WORDS = ("gun", "pistol", "handgun", "rifle", "firearm", "weapon", "knife
 COCO_WEAPON_LIKE = {"knife", "baseball bat", "scissors"}
 CONF = 0.45
 SIZE = 640                                # picture size for the model. At 416 it gave several times more false alarms on our own normal clips
+BIGGEST = 0.35                            # part of the picture. Real weapons in our clips fill at most 0.06; a dark, empty night picture was once called one big weapon
 UNSURE = 0.2                              # weaker sightings raise nothing, but a person can be asked about them
 
 
@@ -68,7 +69,8 @@ class WeaponPlugin:
             return []
         out = []; self.faint = 0.0
         for b in res.boxes:
-            label = res.names[int(b.cls)]
+            label = res.names[int(b.cls)]; _, _, w, h = b.xywhn[0].tolist()
+            if w * h > BIGGEST: continue
             if self._is_weapon(label): self.faint = max(self.faint, float(b.conf))
             if self._is_weapon(label) and float(b.conf) >= CONF:
                 out.append({"label": label, "conf": round(float(b.conf), 2), "box": [int(v) for v in b.xyxy[0].tolist()]})
