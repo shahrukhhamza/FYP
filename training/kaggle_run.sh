@@ -8,7 +8,7 @@ pip install -q ultralytics kagglehub
 R=${OUT:-/kaggle/working/runs}; T=${TMP_DATA:-/kaggle/temp}; H=$(cd "$(dirname "$0")" && pwd); LIMIT=${LIMIT_S:-39600}; mkdir -p $R/fight_v2 $R/weapon_v5 $T
 # work of an earlier run, added to the notebook as an input
 for f in $(find /kaggle/input -path '*fight_v2/*' -type f 2>/dev/null); do cp -n $f $R/fight_v2/; done
-W=${WEAPON_START:-$(find /kaggle/input -name 'weapon_*.pt' 2>/dev/null | sort | tail -1)}; [ -n "$W" ] || W=$(ls $H/start/weapon_*.pt 2>/dev/null | tail -1)
+W=${WEAPON_START:-$(find /kaggle/input -name 'weapon_*.pt' 2>/dev/null | sort | tail -1)}; [ -n "$W" ] || W=$(ls $H/../weights/weapon.pt $H/start/weapon_*.pt 2>/dev/null | head -1)
 [ -n "$W" ] || { W=$H/../weights/yolo26s.pt; WEAPON_LR=${WEAPON_LR:-2e-4}; }          # no earlier weapon model: start from the general one
 G=$(nvidia-smi -L | wc -l); echo "GPUs: $G, weapon start: ${W:-none}"; cd $T
 if [ "$ONLY" = weapon ]; then      # two weapon models on the same pictures: the normal one, and one for larger pictures (small weapons, but slower in the app)

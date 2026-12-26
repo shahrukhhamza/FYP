@@ -19,12 +19,27 @@ PIC_S = 0.17                    # about five pictures a second, as in training
 GAP_S = 3.0                     # a busy computer often pauses for about a second; that must not wipe what was already seen
 HOLE_S = 0.9                    # two seconds with a longer hole look like a sudden jump, so they are not judged
 UNSURE = 0.6                    # from this share of the alarm level a moment is worth asking a person about
+HIGHEST = 0.8                   # guards' answers can raise a camera's alarm level this far. Most real fights score above 0.9
+TAUGHT_DAYS = 60                # older answers no longer count: the camera or the place may have changed
 AGAIN_S = 20                    # a fight that stops for this long and starts again is a new alert
+def camera_level(base, answers, now):
+    """A camera's own alarm level, from what people said about its fight alerts. answers: (time, score, real) per alert.
+    Two alerts marked "not real" raise it to just above the weaker of the two best scores, so one wrong click changes nothing.
+    It never rises above a score that was a real fight here, and a fight the camera missed (score None) starts it again from the base."""
+    answers = [a for a in answers if now - a[0] < TAUGHT_DAYS * 86400]
+    start = max((t for t, s, real in answers if real and s is None), default=0)
+    wrong = sorted((s for t, s, real in answers if not real and s is not None and t > start), reverse=True)
+    if len(wrong) < 2: return base
+    real = min((s for t, s, r in answers if r and s is not None), default=1.0)
+    return max(base, min(wrong[1] + .02, HIGHEST, real - .02))
 
 
 class FightModel:
     def __init__(self, path=None):
         self.net = self.fast = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight"); self.load(path)
+
+    @property
+    def on(self): return self.net is not None
 
     def load(self, path=None):
         """Keeps the model that is running when the new file cannot be read. Returns whether it worked."""
@@ -38,6 +53,7 @@ class FightModel:
             else: net = s3d(weights=None); net.classifier[1] = torch.nn.Conv3d(1024, 2, kernel_size=1)
             net.load_state_dict({k: v.float() if v.is_floating_point() else v for k, v in c["state"].items()})
             self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+            self.since = os.path.getmtime(path)
             self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
             self.mean, self.std = (np.float32(.45), np.float32(.225)) if large else (MEAN, STD)
             self.fast = self.convert(net.eval(), torch) if intel() else None
@@ -75,10 +91,14 @@ class FightWatch:
     def __init__(self, model):
         self.m = model; self.lock = threading.Lock(); self.buf = deque(); self.votes = deque(maxlen=3); self.job = None
         self.next = 0.0; self.crowd = -99.0; self.last_hit = -99.0; self.score = 0.0
+        self.own = None                         # this camera's alarm level, when people's answers changed it
         self.close = None                       # (time, score) of a window that nearly raised an alert, see unsure()
 
     @property
     def on(self): return self.m.net is not None
+
+    @property
+    def level(self): return max(self.m.level, self.own or 0)
 
     def see(self, frame, t):
         """Every camera picture passes here, also while the other checks are busy, so a slow computer leaves no holes."""
@@ -106,7 +126,7 @@ class FightWatch:
         if self.job is not None and self.job.done():
             try: self.score = self.job.result()
             except Exception as e: self.score = 0.0; MODEL_ERR["fight.pt"] = type(e).__name__
-            self.job = None; self.votes.append(self.score >= self.m.level)
+            self.job = None; self.votes.append(self.score >= self.level)
             if self.score >= self.m.level * UNSURE and (self.close is None or self.score > self.close[1]): self.close = (self.close[0] if self.close else now, self.score)
             if sum(self.votes) >= 2:
                 start = now - self.last_hit > AGAIN_S; self.last_hit = now

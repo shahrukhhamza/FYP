@@ -57,6 +57,7 @@ The AI finds, a person decides, and those decisions improve the AI. A person is 
 
 1. **During an incident.** An alert goes to a guard, but a person says if it is real. Nothing goes to the police without a person.
 2. **After it.** Every fight or weapon alert that was decided becomes a labelled example by itself. On **Review**, staff can also report an event the AI missed (it saves the last 10 to 30 seconds of that camera), correct an answer, and check the moments the AI was unsure about. Those come first because they teach it the most.
+   Answers about fight alerts also count at once, for that camera only. After two alerts marked not real, the camera needs a clearer fight before it raises the next one. It never goes above 0.8 (most real fights score above 0.9) or above a real fight seen on that camera, and a fight reported as missed sets it back. Moments below the new level can still go to Review. Every change is in the evidence log.
 3. **Before a new model runs.** An administrator downloads the answered clips, trains with them, and uploads the new `fight.pt`. CamGuard compares it with the running model on clips that were kept back from training. It can only go live if it finds at least as many fights, has no more false alarms, is better in one of the two, and an administrator approves it. "Go back" returns to the model before.
 
 Good to know:
@@ -137,9 +138,13 @@ Each number is for one short clip, not for a full day of video, and the CCTV tes
 
 We also trained a larger model (MViT). In the app's way of watching it found 37 of 38 but gave 6 false alarms and took about twice as long, so the total was the same and we did not use it. If a `weights/fight_large.pt` is ever added, the app uses it on fast computers.
 
+## False alarms per hour
+
+Short clips cannot show how often a guard is disturbed, so `training/false_alarms.py` runs the whole camera check of the app over ordinary CCTV (MEVA, Kitware and IARPA, CC BY 4.0) and counts every alert. All of them are false, because nothing bad happens in it. On 56 recordings from 28 cameras (4.7 hours) it gave 7 alerts, 1.5 per hour: 6 "possible fight" (5 of them in five minutes of one busy sports hall, which the app shows as one alert that repeats) and 1 "possible robbery" (a paper cup taken for a gun while people drank coffee). It also had 8 false weapon sightings, which raise no alert alone. Most of these cameras are quiet: only 7 of the 56 recordings had people in view most of the time, and 6 of the 7 alerts came from two of those 7. So expect many more alerts on a busy camera than the average says.
+
 ## Weapon model
 
-`weights/weapon.pt` is a YOLO model trained on Kaggle (`training/train_weapon.py`) with three classes: gun, knife and object (phone, wallet and other things held like a weapon, which never raise an alert). It looks at 640-pixel pictures, every second one, and every one for a second after a sighting. An alert needs a weapon in about the same place in three of the last five looks, because false sightings jump around. On 37 of our own shop clips that were not used to train it, watched exactly as the app does, it found 7 of 12 weapon clips (close 4.5 of 6, small or far 2.5 of 6) with no false alarm in 25 normal clips. About 1 of 38 normal public CCTV clips and 3 to 4 of 38 fight clips gave a false alarm. The rule was chosen on these same clips, so expect a little less on a new camera.
+`weights/weapon.pt` is a YOLO model trained on Kaggle (`training/train_weapon.py`) with three classes: gun, knife and object (phone, wallet and other things held like a weapon, which never raise an alert). It looks at 640-pixel pictures, every second one, and every one for a second after a sighting. An alert needs a weapon in about the same place in three of the last five looks, because false sightings jump around. A box over more than a third of the picture is ignored. On 37 of our own shop clips that were not used to train it, watched exactly as the app does, it found 7 of 12 weapon clips (close 4.5 of 6, small or far 2.5 of 6) with no false alarm in 25 normal clips. About 1 of 38 normal public CCTV clips and 3 to 4 of 38 fight clips gave a false alarm. The rule was chosen on these same clips, so expect a little less on a new camera.
 
 We also tried zooming in on each person before looking for a weapon. It found a little more but gave several times more false alarms (sleeves, shoes, bags and hands), so it is not used. The next training (`training/train_weapon.py`) adds normal CCTV pictures and zoomed-in pictures to fix this. To repeat the test: `python training/test_weapon.py --clips <folder>`
 
@@ -167,7 +172,7 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 ## Limits to say honestly
 - SMS, phone calls and the police step are simulated. Alerts in the CamGuard app are real. The phone must reach the CamGuard computer.
 - Staff Watch and the activity rules were tested on synthetic clips. They need real footage from a monitoring room and a hostel gate to tune the limits.
-- The fight model missed about 1 in 4 CCTV fights in testing. It has not been tested on our own site's cameras.
+- The fight model missed 3 of 38 CCTV fights in testing, and about 1 in 3 on UCF-Crime. It has not been tested on our own site's cameras.
 - Eye closure uses Google's MediaPipe face model (`camguard/eyes.py`). On public pictures of clear faces it found 82% of closed eyes and called 2% of open eyes closed (the older check: 84% and 25%). It needs a clear face with about 14 pixels between the eyes; otherwise it gives no answer and the system goes by head-down and away checks.
 
 ## Security notes (for the report)

@@ -20,8 +20,8 @@ from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
 from camguard import upkeep
 from camguard.telegram import API as TG_API, GuardBot
-from camguard.fight import FightModel, FightWatch
-from camguard.review import ANSWERS, ModelGate, Reviews, scorecard
+from camguard.fight import FightModel, FightWatch, camera_level
+from camguard.review import ANSWERS, ModelGate, Reviews, scorecard, verdict
 from camguard import store
 from camguard import playbook as pbmod, escalation as escmod, cases as casemod, simulator, vision, response as resp
 
@@ -452,7 +452,7 @@ class Cam:
         if self.fight.on and self.fight.step(fr, self.crowd, now):
             inc = verifier.new("suspicious", f"{self.name}: Possible fight", "likely", self.id,
                                f"Possible fight. The fight model was {int(self.fight.score * 100)}% sure on {self.name}. A person must check the video.")
-            inc["rule"] = "fight"; self.alert_until = now + 4
+            inc["rule"] = "fight"; inc["score"] = round(self.fight.score, 3); self.alert_until = now + 4
             self.raise_incident(inc, fr); verifier.signal("posture", self.id)
         almost = self.fight.unsure(now) if self.fight.on else None
         if almost: self.ask("fight", almost, now)
@@ -1268,7 +1268,7 @@ def response_verdict(iid: int, real: str = Form(""), reason: str = Form(""), not
     if not is_real and not reason: return JSONResponse({"error": "Say why it was normal (pick a reason)"}, 400)
     by = who(u)
     resp.set_verdict(r, is_real, reason, note, by)
-    vault.add("decision", {"incident": iid, "by": u["username"], "decision": "real" if is_real else "not real", "reason": reason, "on_scene": r["stage"] in ("on_scene", "verdict", "closed")})
+    vault.add("decision", {"incident": iid, "by": u["username"], "decision": "real" if is_real else "not real", "reason": reason, "on_scene": r["stage"] in ("on_scene", "verdict", "closed")}); teach_cameras(u["username"])
     inc["by"] = by; inc["decided_t"] = time.time()
     if not is_real:
         inc["status"] = "rejected"; inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Normal activity, said {by}: {reason}{'. ' + note if note else ''}"})
@@ -1424,6 +1424,19 @@ def accuracy(u=Depends(need("view"))):
 
 
 # ---------- human in the loop ----------
+def teach_cameras(by=""):
+    """Every answer about a fight alert also counts at once for that camera, long before the next training: see fight.camera_level."""
+    if not fight_model.on: return
+    now = time.time(); inc = list(verifier.incidents.values()); asked = list(reviews.items.values())
+    for c in list(cams.values()):
+        a = [(i["t"], i["score"], verdict(i)) for i in inc if i.get("cam") == c.id and i.get("rule") == "fight" and i.get("score") is not None and verdict(i) is not None]
+        a += [(i["t"], i["score"], True) for i in asked if i["cam"] == c.id and i["src"] in ("unsure", "missed") and i["answer"] == "fight"]
+        new = camera_level(fight_model.level, [x for x in a if x[0] > fight_model.since], now); old = c.fight.level; c.fight.own = new if new > fight_model.level else None
+        if by and abs(new - old) > .001:
+            vault.add("config", {"fight_level": round(new, 2), "before": round(old, 2), "cam": c.name, "by": by})
+            event(c.name, "Learned from your answers: this camera now needs a clearer fight before it raises an alert" if new > old else "This camera is watching for fights more closely again, after an answer from a person", "info", "review")
+
+
 def review_public(i): return {k: v for k, v in i.items() if k not in ("times",)} | {"has_clip": bool(reviews.files(i["key"], True))}
 
 
@@ -1459,7 +1472,7 @@ def review_missed(cam: str = Form(...), what: str = Form(...), seconds: int = Fo
     now = time.time(); s = max(5, min(BACK_S, seconds)); frames = [f for f in list(c.back) if now - f[0] <= s]
     if len(frames) < 10: return JSONResponse({"error": "This camera has no recent picture to save"}, 400)
     it = reviews.add("missed", what, c.id, c.name, frames, ai="Raised no alert", answer=what, by=u.get("full_name") or u["username"], note=note.strip(), blur=vision.blur_faces, wait=False)
-    vault.add("review", {"clip": it["key"], "cam": c.name, "answer": what, "missed": True, "by": u["username"]})
+    vault.add("review", {"clip": it["key"], "cam": c.name, "answer": what, "missed": True, "by": u["username"]}); teach_cameras(u["username"])
     event(c.name, f"Missed event reported by {u.get('full_name') or u['username']}: {ANSWERS[what].lower()}", "warn", "review"); return {"ok": True, "key": it["key"]}
 
 
@@ -1473,7 +1486,7 @@ def review_settings(save_unsure: str = Form(...), u=Depends(need("settings"))):
 def review_answer(key: str, answer: str = Form(...), u=Depends(need("decide"))):
     old = (reviews.items.get(key) or {}).get("answer"); it = reviews.answer(key, answer, u.get("full_name") or u["username"])
     if not it: return JSONResponse({"error": "No such clip or answer"}, 404)
-    vault.add("review", {"clip": key, "answer": answer, "before": old, "by": u["username"]}); return {"ok": True}
+    vault.add("review", {"clip": key, "answer": answer, "before": old, "by": u["username"]}); teach_cameras(u["username"]); return {"ok": True}
 
 
 @app.delete("/api/review/item/{key}")
@@ -1507,6 +1520,7 @@ def model_action(action: str, u=Depends(need("settings"))):
     if action not in ("approve", "back"): return JSONResponse({"error": "unknown"}, 404)
     err = (gate.approve if action == "approve" else gate.back)(u.get("full_name") or u["username"])
     if err: return JSONResponse({"error": err}, 400)
+    teach_cameras()
     vault.add("model", {"what": "went live" if action == "approve" else "went back", "by": u["username"]})
     event("CamGuard", "New fight model is live" if action == "approve" else "Went back to the earlier fight model", "info", "system"); return {"ok": True}
 
@@ -1522,11 +1536,11 @@ def decide(iid: int, action: str, u=Depends(need("decide")), reason: str = Form(
         inc["status"] = "rejected"; inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Marked not real by {inc['by']}"})
         r = inc.get("response")
         if r and not r["verdict"]: resp.set_verdict(r, False, reason or "Checked on video", "", inc["by"]); stand_down(inc)
-        vault.add("decision", {"incident": iid, "by": who, "decision": "rejected"}); save_incidents()
+        vault.add("decision", {"incident": iid, "by": who, "decision": "rejected"}); save_incidents(); teach_cameras(who)
         event(inc.get("cam_name", ""), f"{inc['title']}: marked not real by {inc['by']}"); return {"ok": True, "result": "rejected"}
     inc["status"] = "confirmed"; res = send_telegram(inc, who); inc["result"] = res
     inc.setdefault("timeline", []).append({"t": time.time(), "what": f"Confirmed by {inc['by']}.{' Telegram group: ' + res if res else ''}"})
-    vault.add("decision", {"incident": iid, "by": who, "decision": "confirmed", **({"telegram": res} if res else {})})
+    vault.add("decision", {"incident": iid, "by": who, "decision": "confirmed", **({"telegram": res} if res else {})}); teach_cameras(who)
     open_case(inc, u)
     r = inc.get("response")
     if r and not r["verdict"]: resp.set_verdict(r, True, reason or "Seen on video", "", inc["by"])
@@ -2052,7 +2066,7 @@ def owner_page(): return FileResponse(f"{BASE}/static/owner.html")
 
 
 load_incidents()
-load_cams()
+load_cams(); teach_cameras()
 beat.start(); threading.Thread(target=_log_check, daemon=True).start(); threading.Thread(target=_cleaner, daemon=True).start()
 
 if __name__ == "__main__":

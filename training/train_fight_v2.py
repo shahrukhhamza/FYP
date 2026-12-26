@@ -24,6 +24,7 @@ from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from train_fight import MEAN, STD, build, get_rlvs, get_surv, report
 
 N, FPS, SIDE, CROP, FRAMES = 11, 5, 256, 224, 16            # 11 pictures at 5 a second = the app's two seconds; the network gets 16
+MEVA_N = 150                                                # recordings of five minutes
 AIRT = "https://github.com/airtlab/A-Dataset-for-Automatic-Violence-Detection-in-Videos"
 UBI = "https://socia-lab.di.ubi.pt/EventDetection/UBI_FIGHTS.zip"
 SCVD = "toluwaniaremu/smartcity-cctv-violence-detection-dataset-scvd"
@@ -119,6 +120,35 @@ def get_ucf(root):
     return out
 
 
+def get_meva(root):
+    """Hard cases: two-second pieces of ordinary CCTV that the model in weights/ finds most like a fight, such as people crossing a busy hall.
+    Counting false alarms per hour showed that these are what sets it off. Only from the training cameras of meva.py."""
+    import sys
+    from meva import cam_of, training_recordings
+    sys.path.insert(0, os.path.dirname(HERE)); from camguard.fight import FightModel
+    d = f"{root}/meva"; done = f"{d}/list.json"
+    if os.path.exists(done): return json.load(open(done))
+    os.makedirs(d, exist_ok=True); net = FightModel(f"{os.path.dirname(HERE)}/weights/fight.pt"); out = []; rnd = random.Random(13)
+    if net.net is None: raise RuntimeError("weights/fight.pt did not load")
+    for n, (k, f) in enumerate(training_recordings(f"{d}/raw", MEVA_N, 21)):
+        v = cv2.VideoCapture(f); fps = v.get(cv2.CAP_PROP_FPS) or 30; i = 0; nx = 0.0; fr = []; got = []
+        while v.grab():
+            if i >= nx:
+                ok, im = v.retrieve(); nx += fps / FPS
+                if ok: fr.append(cv2.resize(im, (SIDE, SIDE), interpolation=cv2.INTER_AREA))
+                if len(fr) == 2 * N: fr = fr[N:]
+                if len(fr) == N:
+                    if np.abs(fr[0].astype(np.int16) - fr[-1]).mean() > 1: got.append((net.score([cv2.resize(x, (net.size, net.size)) for x in fr]), i, list(fr)))
+                    if len(got) > 60: got = sorted(got, key=lambda g: -g[0])[:20] + rnd.sample(got, 3)
+            i += 1
+        v.release(); g = "meva-" + os.path.basename(k)[:16] + cam_of(k)
+        for s, q, x in {q: (s, q, x) for s, q, x in sorted(got, key=lambda g: -g[0])[:12] + rnd.sample(got, min(2, len(got)))}.values():
+            p = f"{d}/{os.path.basename(k)[:-4]}_{q}.avi"; w = cv2.VideoWriter(p, cv2.VideoWriter_fourcc(*"MJPG"), FPS, (SIDE, SIDE)); [w.write(im) for im in x]; w.release()
+            out.append({"path": p, "y": 0, "src": "meva", "group": g, "part": "val" if cam_of(k) == "G424" else "train"})
+        if n % 20 == 0: print("meva", n, "recordings,", len(out), "pieces", flush=True)
+    json.dump(out, open(done, "w")); return out
+
+
 def look(fr):
     """256 bits that say how the video looks, to find copies."""
     g = np.mean([cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (17, 16), interpolation=cv2.INTER_AREA).astype(np.float32) for f in fr[::4]], axis=0)
@@ -169,7 +199,7 @@ def prepare_all(a):
     cache = f"{a.data}/windows{'_site' if a.site else ''}.json"
     if os.path.exists(cache): return json.load(open(cache))
     items = []; old = {(c["src"], c["path"]): c for c in json.load(open(a.split))}
-    for fn in ((get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_rwf, get_ucf, get_bus, get_ubi, get_scvd)) + ((get_site,) if a.site else ()):
+    for fn in ((get_surv, get_airt) if a.smoke else (get_surv, get_rlvs, get_airt, get_rwf, get_ucf, get_bus, get_ubi, get_scvd, get_meva)) + ((get_site,) if a.site else ()):
         try: got = fn(a.site if fn is get_site else a.data)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True); continue
         for i in got:
@@ -237,7 +267,7 @@ def fit(kind, m, tr, va, dev, a, epochs, lr, soft=None):
     """Trains one network, saving after every epoch so a stopped run can continue."""
     ck = f"{a.out}/{kind}_ck.pt"; best = f"{a.out}/{kind}_best.pt"; m = m.to(dev); bs = 4 if a.smoke else a.batch if kind == "s3d" else a.batch // 2
     # every source and class counts by the square root of its size, so 2,000 web clips do not drown 200 CCTV clips
-    cnt = collections.Counter((r[2], r[1]) for r in tr); boost = {"surv": 2.0, "rwf": 2.0, "ubi": 1.5, "scvd": 1.5, "ucf": 1.5, "bus": .7}
+    cnt = collections.Counter((r[2], r[1]) for r in tr); boost = {"surv": 2.0, "rwf": 2.0, "ubi": 1.5, "scvd": 1.5, "ucf": 1.5, "meva": 1.5, "bus": .7}
     w = [boost.get(r[2], 1) / cnt[(r[2], r[1])] ** .5 for r in tr]; per = min(len(tr), a.per_epoch); per -= per % bs
     dl = DataLoader(Windows(tr, True, soft), batch_size=bs, sampler=WeightedRandomSampler(w, per), num_workers=a.workers, drop_last=True, pin_memory=dev == "cuda", persistent_workers=a.workers > 0)
     head = [p for n, p in m.named_parameters() if n.startswith(("head", "classifier"))]; ids = {id(p) for p in head}

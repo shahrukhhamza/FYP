@@ -22,7 +22,7 @@ Honest numbers: tests are the official sohas test pictures, one whole CCTV camer
 own shop clips (tools: test_weapon.py). Training pictures that are near-copies of a test picture are removed.
 
 Usage:  python train_weapon.py --out out_weapon [--model yolo26s.pt] [--epochs 80] [--imgsz 640] [--smoke]"""
-import argparse, collections, csv, glob, json, os, random, shutil, subprocess, urllib.parse, urllib.request, zipfile
+import argparse, collections, csv, glob, json, os, random, shutil, subprocess, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 import cv2
@@ -194,43 +194,26 @@ def normal_cctv(root, smoke):
 def meva(root, smoke, model):
     """Hard cases: pictures of ordinary CCTV in which the starting model wrongly sees a weapon, such as a paper cup or a dark lawn.
     Only from half of the cameras. The other half stays unseen, for counting false alarms per hour (tools: false_alarms.py)."""
-    import re, torch
+    import torch
+    from meva import training_recordings
     from ultralytics import YOLO
-    web = "https://mevadata-public-01.s3.amazonaws.com/"; keys = []; d = f"{root}/meva"; os.makedirs(d, exist_ok=True)
-    for day in ("2018-03-07", "2018-03-11", "2018-03-12", "2018-03-13", "2018-03-15"):
-        more = ""
-        while True:
-            q = urllib.parse.urlencode({"list-type": 2, "prefix": f"drops-123-r13/{day}/", **({"continuation-token": more} if more else {})})
-            with urllib.request.urlopen(f"{web}?{q}", timeout=60) as r: x = r.read().decode()
-            keys += [(k, int(z)) for k, z in re.findall(r"<Key>([^<]*[.]avi)</Key>.*?<Size>(\d+)", x)]
-            m = re.search(r"<NextContinuationToken>([^<]*)", x)
-            if not m: break
-            more = m[1]
-    cam = lambda k: k.split(".")[-3]; cams = sorted({cam(k) for k, _ in keys}); keys = [k for k, z in keys if cam(k) in cams[::2] and z > 5e6]
-    random.Random(11).shuffle(keys); keys = sorted(keys[:2 if smoke else MEVA_N]); net = YOLO(model); dev = 0 if torch.cuda.is_available() else "cpu"; out = []; rnd = random.Random(12)
-    def fetch(k):
-        try: return k, get(web + k, f"{d}/{os.path.basename(k)}")
-        except Exception: return k, None
-    with ThreadPoolExecutor(4) as ex:
-        jobs = [ex.submit(fetch, k) for k in keys]
-        for n, j in enumerate(jobs):
-            k, f = j.result(); jobs[n] = None
-            if not f: continue
-            v = cv2.VideoCapture(f); fps = v.get(cv2.CAP_PROP_FPS) or 30; i = 0; batch = []; hard = []; easy = []
-            def look():
-                for t, im, r in zip([b[0] for b in batch], [b[1] for b in batch], net.predict([b[1] for b in batch], imgsz=640, conf=.15, device=dev, verbose=False)):
-                    bad = [float(c) for c, l in zip(r.boxes.conf, r.boxes.cls) if int(l) < 2]; (hard if bad else easy).append((max(bad, default=0), t, im))
-                batch.clear()
-            while v.grab():
-                if i % int(fps) == 0 and (g := v.retrieve())[0]:
-                    im = g[1]; batch.append((i, cv2.resize(im, (960, int(960 * im.shape[0] / im.shape[1])), interpolation=cv2.INTER_AREA) if im.shape[1] > 960 else im))
-                    if len(batch) == 32: look()
-                i += 1
-            if batch: look()
-            v.release(); os.remove(f)
-            for _, t, im in sorted(hard, key=lambda h: -h[0])[:25] + rnd.sample(easy, min(3, len(easy))):
-                q = f"{d}/{os.path.basename(k)[:-4]}_{t}.jpg"; cv2.imwrite(q, im, [cv2.IMWRITE_JPEG_QUALITY, 92]); out.append((q, [], "train", "meva"))
-            if n % 20 == 0: print("meva", n, "recordings,", len(out), "pictures", flush=True)
+    d = f"{root}/meva"; net = YOLO(model); dev = 0 if torch.cuda.is_available() else "cpu"; out = []; rnd = random.Random(12)
+    for n, (k, f) in enumerate(training_recordings(d, 2 if smoke else MEVA_N, 11)):
+        v = cv2.VideoCapture(f); fps = v.get(cv2.CAP_PROP_FPS) or 30; i = 0; batch = []; hard = []; easy = []
+        def look():
+            for t, im, r in zip([b[0] for b in batch], [b[1] for b in batch], net.predict([b[1] for b in batch], imgsz=640, conf=.15, device=dev, verbose=False)):
+                bad = [float(c) for c, l in zip(r.boxes.conf, r.boxes.cls) if int(l) < 2]; (hard if bad else easy).append((max(bad, default=0), t, im))
+            batch.clear()
+        while v.grab():
+            if i % int(fps) == 0 and (g := v.retrieve())[0]:
+                im = g[1]; batch.append((i, cv2.resize(im, (960, int(960 * im.shape[0] / im.shape[1])), interpolation=cv2.INTER_AREA) if im.shape[1] > 960 else im))
+                if len(batch) == 32: look()
+            i += 1
+        if batch: look()
+        v.release()
+        for _, t, im in sorted(hard, key=lambda h: -h[0])[:25] + rnd.sample(easy, min(3, len(easy))):
+            q = f"{d}/{os.path.basename(k)[:-4]}_{t}.jpg"; cv2.imwrite(q, im, [cv2.IMWRITE_JPEG_QUALITY, 92]); out.append((q, [], "train", "meva"))
+        if n % 20 == 0: print("meva", n, "recordings,", len(out), "pictures", flush=True)
     return out
 
 
