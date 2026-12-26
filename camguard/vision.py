@@ -1,7 +1,7 @@
 """Shared vision helpers: lazy YOLO loading, face blur, zone geometry.
 Every model is optional. If ultralytics or a weight file is missing the feature reports itself as unavailable
 instead of crashing the camera thread."""
-import json, os, threading
+import json, os, platform, shutil, threading
 import cv2
 import numpy as np
 
@@ -35,15 +35,41 @@ def pick(names):
     return next((n for n in order if os.path.isfile(f"{BASE}/weights/{n}")), names[-1])
 
 
+def intel():
+    """Whether to run the models through OpenVINO, Intel's own engine: two to six times faster on Intel and AMD processors, with practically the
+    same answers. Not with an NVIDIA card, which is faster still. CAMGUARD_ENGINE=torch turns it off."""
+    if os.environ.get("CAMGUARD_ENGINE") == "torch" or platform.machine().lower() not in ("x86_64", "amd64"): return False
+    try:
+        import openvino, torch                                        # noqa: F401
+        return not torch.cuda.is_available()
+    except Exception: return False
+
+
+def open_yolo(path):
+    """Opens a YOLO file, through the fast engine when it can. The converted copy is made once for each version of the file. Raises if the file is broken."""
+    from ultralytics import YOLO
+    m = YOLO(path)
+    if not intel(): return m
+    from ultralytics.utils import LOGGER
+    level = LOGGER.level; LOGGER.setLevel("ERROR")                      # the conversion prints a page of notes
+    try:
+        st = os.stat(path); d = os.path.join(os.path.dirname(SPEED), "fast", f"{os.path.splitext(os.path.basename(path))[0]}-{st.st_size}-{int(st.st_mtime)}"); out = f"{d}/m_openvino_model"
+        if not os.path.isfile(f"{d}/ok"):
+            shutil.rmtree(d, ignore_errors=True); os.makedirs(d); shutil.copy(path, f"{d}/m.pt")
+            YOLO(f"{d}/m.pt").export(format="openvino", dynamic=True, imgsz=640, verbose=False); os.remove(f"{d}/m.pt"); open(f"{d}/ok", "w").close()
+        q = YOLO(out, task=m.task); q.predict(np.zeros((360, 640, 3), np.uint8), imgsz=640, verbose=False); return q
+    except Exception as e:                                             # anything wrong with the fast engine: the normal one still works
+        MODEL_ERR[f"fast {os.path.basename(path)}"] = type(e).__name__; return YOLO(path)
+    finally: LOGGER.setLevel(level)
+
+
 def yolo(name):
     """A NEW model instance (tracking keeps state inside the model, so every camera gets its own)."""
     path = f"{BASE}/weights/{name}"
     if not os.path.exists(path):
         MODEL_ERR[name] = "weight file missing"; return None
     try:
-        with _load_lock:
-            from ultralytics import YOLO
-            return YOLO(path)
+        with _load_lock: return open_yolo(path)
     except Exception as e:                       # ultralytics not installed or a broken weight
         MODEL_ERR[name] = type(e).__name__; return None
 

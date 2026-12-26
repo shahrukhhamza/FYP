@@ -7,6 +7,7 @@ Order of preference:
 """
 import os
 from collections import deque
+from .vision import open_yolo
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPON_WORDS = ("gun", "pistol", "handgun", "rifle", "firearm", "weapon", "knife", "shotgun")
@@ -32,20 +33,20 @@ class WeaponPlugin:
         self.votes = {}; self.hot = {}
         self.faint = 0.0                                      # best sighting in the last picture, also below CONF
         try:
-            from ultralytics import YOLO
+            import ultralytics                                # noqa: F401
         except Exception as e:                                # package missing
             self.name = f"not available ({type(e).__name__})"
             return
         custom, stock = f"{base}/weights/weapon.pt", f"{base}/weights/yolov8n.pt"
         if os.path.exists(custom):
             try:
-                self.model, self.kind, self.name = YOLO(custom), "custom", "weapon.pt (your weapon model)"
+                self.model, self.kind, self.name = open_yolo(custom), "custom", "weapon.pt (your weapon model)"
                 return
             except Exception as e:                            # damaged or wrong format: refuse it, keep the old detector
                 self.warning = f"weapon.pt was refused ({type(e).__name__}); the previous detector stays active"
         if os.path.exists(stock):
             try:
-                self.model, self.kind, self.name = YOLO(stock), "coco", "yolov8n COCO (knife/bat/scissors only, demo fallback)"
+                self.model, self.kind, self.name = open_yolo(stock), "coco", "yolov8n COCO (knife/bat/scissors only, demo fallback)"
             except Exception as e:
                 self.warning += f" stock model failed ({type(e).__name__})"
 

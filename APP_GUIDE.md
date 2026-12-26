@@ -114,6 +114,10 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 - `tools/get_demo_clips.py`: downloads real sample footage (street, corridor, yard, hall, store, desk, parking) into `samples/real/`. Run `python tools/get_demo_clips.py`, then add each clip in Cameras, Add a camera (upload it, or paste its full path as the source). Footage: Intel IoT DevKit sample videos (CC BY 4.0) and OpenCV `vtest.avi` (Apache 2.0). Credit them in the report.
 - Data (created on first run, not shared): `data/users.db`, `data/secret.key`, `data/settings.json`, `data/cameras.json`, `data/guards.json`, `data/incidents.json`, `data/cases.json`, `data/playbooks.json`, `data/staffwatch.json`, `data/health.json`, `data/vault.jsonl`, `data/snaps/`, `data/clips/`, `data/reviews.json`, `data/review/`, `data/models/`.
 
+## Fast engine
+
+On Intel and AMD processors the AI models run through OpenVINO, Intel's own engine, which `requirements.txt` installs. It was 2 to 3 times faster in our speed check. The full tests gave the same result as before: 35 of 38 fights with 4 false alarms, and 7 of 12 weapon clips with 0 of 25. The first start converts the models into `data/fast/`, which takes a few seconds more. If it does not work on a computer, the app uses PyTorch as before. `CAMGUARD_ENGINE=torch` turns it off.
+
 ## Fight model
 
 `weights/fight.pt` is an S3D video network, pretrained on Kinetics-400 and trained by us on Kaggle (`training/CamGuard_kaggle.ipynb`, `training/train_fight_v2.py`). It looks at two seconds of movement, about once a second, while two or more people are in view. Two of the last three looks must agree before an alert. A person always checks. If the file is missing, an older arm-movement rule runs instead.

@@ -12,7 +12,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
-from .vision import BASE, FIGHT, MODEL_ERR, pick
+from .vision import BASE, FIGHT, MODEL_ERR, intel, pick
 
 MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.22803, 0.22145, 0.216989), np.float32)      # S3D; MViT uses .45 and .225
 PIC_S = 0.17                    # about five pictures a second, as in training
@@ -24,7 +24,7 @@ AGAIN_S = 20                    # a fight that stops for this long and starts ag
 
 class FightModel:
     def __init__(self, path=None):
-        self.net = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight"); self.load(path)
+        self.net = self.fast = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight"); self.load(path)
 
     def load(self, path=None):
         """Keeps the model that is running when the new file cannot be read. Returns whether it worked."""
@@ -40,10 +40,21 @@ class FightModel:
             self.dev = "cuda" if torch.cuda.is_available() else "cpu"
             self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
             self.mean, self.std = (np.float32(.45), np.float32(.225)) if large else (MEAN, STD)
+            self.fast = self.convert(net.eval(), torch) if intel() else None
             self.torch, self.net = torch, net.eval().to(self.dev, memory_format=torch.channels_last_3d); MODEL_ERR.pop("fight.pt", None); return True
         except Exception as e:
             if self.net is None: MODEL_ERR["fight.pt"] = type(e).__name__
             return False
+
+    def convert(self, net, torch):
+        """The same model for Intel's engine, or None if that does not work here."""
+        try:
+            import openvino as ov
+            x = torch.zeros(1, 3, self.frames, self.size, self.size)
+            if hasattr(torch.jit, "trace"): m = ov.convert_model(net, example_input=x, input=[tuple(x.shape)])
+            else: m = ov.convert_model(torch.export.export(net, (x,)))                    # newer PyTorch has no tracing any more
+            f = ov.compile_model(m, "CPU", {"PERFORMANCE_HINT": "LATENCY", "INFERENCE_PRECISION_HINT": "f32"}); f(x.numpy()); return f
+        except Exception as e: MODEL_ERR["fast fight.pt"] = type(e).__name__; return None
 
     def swap(self, path=None):
         """Changes the running model between two windows, on the same thread that scores them."""
@@ -53,6 +64,8 @@ class FightModel:
         """0..1: how much this window of BGR frames looks like a fight."""
         pick = [frames[i] for i in np.linspace(0, len(frames) - 1, self.frames).round().astype(int)]
         x = (np.stack(pick)[..., ::-1].astype(np.float32) / 255 - self.mean) / self.std
+        if self.fast is not None:
+            r = self.fast(np.ascontiguousarray(x.transpose(3, 0, 1, 2)[None]))[0][0]; return float(1 / (1 + np.exp(r[0] - r[1])))
         with self.torch.inference_mode():
             return float(self.net(self.torch.from_numpy(x.transpose(3, 0, 1, 2)[None].copy()).to(self.dev, memory_format=self.torch.channels_last_3d)).softmax(1)[0, 1])
 
