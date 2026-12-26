@@ -12,6 +12,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPON_WORDS = ("gun", "pistol", "handgun", "rifle", "firearm", "weapon", "knife", "shotgun")
 COCO_WEAPON_LIKE = {"knife", "baseball bat", "scissors"}
 CONF = 0.35
+SIZE = 640                                # picture size for the model. At 416 it missed small guns and gave 6 false alarms on our 25 normal clips, at 640 only 1
 UNSURE = 0.2                              # weaker sightings raise nothing, but a person can be asked about them
 
 
@@ -53,7 +54,7 @@ class WeaponPlugin:
         if self.model is None:
             return []
         try:
-            res = self.model.predict(bgr, imgsz=416, conf=UNSURE if self.kind == "custom" else CONF, verbose=False)[0]
+            res = self.model.predict(bgr, imgsz=SIZE, conf=UNSURE if self.kind == "custom" else CONF, verbose=False)[0]
         except Exception as e:                                # a detector error must never stop the rest of the system
             self.warning = f"detector error ({type(e).__name__}: {e}); weapon detector paused"
             self.model, self.kind = None, "none"

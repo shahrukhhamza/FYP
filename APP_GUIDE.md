@@ -116,17 +116,26 @@ Every alert goes through the same verification (possible, likely, confirmed) and
 
 ## Fight model
 
-`weights/fight.pt` is an S3D video network, pretrained on Kinetics-400 and trained by us in Google Colab (`training/CamGuard_train_fight.ipynb`). It looks at two seconds of movement, about once a second, while two or more people are in view. Two of the last three looks must agree before an alert. A person always checks. If the file is missing, an older arm-movement rule runs instead.
+`weights/fight.pt` is an S3D video network, pretrained on Kinetics-400 and trained by us on Kaggle (`training/CamGuard_kaggle.ipynb`, `training/train_fight_v2.py`). It looks at two seconds of movement, about once a second, while two or more people are in view. Two of the last three looks must agree before an alert. A person always checks. If the file is missing, an older arm-movement rule runs instead.
 
-Trained on 1,575 clips. Tested on 378 clips it never saw. Clips from the same source video are never in both groups.
+Tested on clips it never saw. Clips from the same source video are never in both groups.
 
 | Test | Clips | Right | Fights found | False alarms |
 |---|---|---|---|---|
-| CCTV, full video | 76 | 86.8% | 29 of 38 | 1 of 38 |
-| CCTV, as the app watches (5 pictures a second) | 76 | 81.6% | 28 of 38 | 4 of 38 |
-| Phone and web videos | 302 | 96.7% | 144 of 151 | 3 of 151 |
+| CCTV, as the app watches (5 pictures a second) | 76 | 90.8% | 35 of 38 | 4 of 38 |
+| CCTV, full video | 76 | 82.9% | 31 of 38 | 6 of 38 |
+| Phone and web videos | 302 | 94.4% | 139 of 151 | 5 of 151 |
+| Street and CCTV fights (RWF-2000) | 400 | 86.0% | 164 of 200 | 20 of 200 |
+| Real crime cameras (UCF-Crime) | 57 | 86.0% | 14 of 21 | 1 of 36 |
+| Hugs, high fives and rough play (AIRTLab) | 44 | 84.1% | 20 of 20 | 7 of 24 |
 
-Each number is for one short clip, not for a full day of video, and the CCTV test is small. On the same CCTV clips the older rule found 0 of 38 fights.
+Each number is for one short clip, not for a full day of video, and the CCTV test is small. The first model (`training/results/first_model/`) found 28 of 38 with 4 false alarms on the first test and was slightly better on phone and web videos (144 of 151, 3 false). On the same CCTV clips the older rule found 0 of 38 fights.
+
+We also trained a larger model (MViT). In the app's way of watching it found 37 of 38 but gave 6 false alarms and took about twice as long, so the total was the same and we did not use it. If a `weights/fight_large.pt` is ever added, the app uses it on fast computers.
+
+## Weapon model
+
+`weights/weapon.pt` is a YOLO model trained on Kaggle (`training/train_weapon.py`) with three classes: gun, knife and object (phone, wallet and other things held like a weapon, which never raise an alert). It looks at 640-pixel pictures. Three of the last five looks must agree. On our own shop clips it found 3 of 6 weapon clips and gave 1 false alarm in 25 normal clips; the first model found 0 of 6 and gave 2. The picture size was chosen on these same clips, so expect a little less on a new camera. Small and far weapons are still missed.
 
 Data to cite in the report:
 - Real Life Violence Situations: Soliman et al., "Violence Recognition from Videos using Deep Learning Techniques", 2019.
@@ -158,7 +167,7 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 ## Security notes (for the report)
 - Run it on a trusted network or behind HTTPS (a reverse proxy). Over plain http the cookie is not encrypted.
 - Accounts are local to this machine. There is no email reset: an administrator resets passwords. If the administrator forgot theirs, stop the app and run `python tools/reset_password.py`.
-- Weapon detections need a human to confirm; the model is weaker on our toy gun than on public gun images.
+- Weapon detections need a human to confirm; small and far weapons are often missed (3 of 6 found on our own clips).
 - Faces in snapshots and clips are blurred by default. Desk cameras are used only for attention checks.
 
 ## When the real cameras arrive

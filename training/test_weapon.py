@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks a weapon model on whole video clips the way the app uses it: 5 pictures a second, alarm when 3 of the last 5 see a weapon.
 
-Usage:  python training/test_weapon.py --clips folder [--weights weights/weapon.pt] [--imgsz 416] [--conf 0.35]
+Usage:  python training/test_weapon.py --clips folder [--weights weights/weapon.pt] [--imgsz 640] [--conf 0.35]
 The folder needs labels.csv with the header clip,weapon (weapon is 1 or 0)."""
 import argparse, csv, os
 from collections import deque
@@ -10,7 +10,7 @@ from ultralytics import YOLO
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ap = argparse.ArgumentParser(); ap.add_argument("--clips", required=True); ap.add_argument("--weights", default=f"{BASE}/weights/weapon.pt")
-ap.add_argument("--imgsz", type=int, default=416); ap.add_argument("--conf", type=float, default=.35); a = ap.parse_args()
+ap.add_argument("--imgsz", type=int, default=640); ap.add_argument("--conf", type=float, default=.35); a = ap.parse_args()
 m = YOLO(a.weights); weapons = [i for i, n in m.names.items() if n in ("gun", "knife", "pistol", "rifle")]; res = []
 for r in csv.DictReader(open(f"{a.clips}/labels.csv", newline="")):
     v = cv2.VideoCapture(f"{a.clips}/{r['clip']}"); q = deque(maxlen=5); alarm = False; last = -1; best = 0
