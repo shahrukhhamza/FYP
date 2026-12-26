@@ -383,7 +383,7 @@ function camCards() {
 let CAMTBL = false;
 function setupCamsTable() {
   if (!S.cams.length) return `<div class="card">${emptyState('cam', 'No cameras yet', 'Add scene cameras for gates, corridors and streets, and desk cameras for Staff Watch.', can('cameras') ? `<button class="btn primary" onclick="addCamera()">${ic('plus')}Add a camera</button>` : '')}</div>`;
-  const ZT = { restricted: 'Restricted', curfew: 'After hours', loiter: 'Loitering', entry: 'Entry', desk: 'Desk area' };
+  const ZT = { restricted: 'Restricted', curfew: 'After hours', loiter: 'Loitering', entry: 'Entry', litter: 'No littering', desk: 'Desk area' };
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Camera</th><th>Kind</th><th>Zones and lines</th><th>Key areas</th><th>Status</th><th></th></tr></thead><tbody>${S.cams.map((c) => { const [t, cls] = camState(c); return `<tr><td><a href="#camera/${esc(c.id)}"><b>${esc(c.name)}</b></a><div class="small muted ellip" style="max-width:280px">${esc(c.source)}</div></td><td>${c.role === 'desk' ? `<span class="chip info">${ic('desk')}Desk · ${esc(c.operator || 'no operator')}</span>` : '<span class="chip">Scene</span>'}</td>
     <td>${(c.zones || []).length + (c.lines || []).length ? (c.zones || []).map((z) => `<span class="chip" style="margin:2px">${esc(ZT[z.type] || z.type)}: ${esc(z.name)}</span>`).join('') + (c.lines || []).map((l) => `<span class="chip" style="margin:2px">Wall: ${esc(l.name)}</span>`).join('') : '<span class="muted small">None</span>'}</td><td class="tnum">${(c.key_areas || []).length}</td><td><span class="chip ${cls}"><span class="d"></span>${esc(t)}</span></td>
     <td>${can('cameras') ? `<a class="btn small" href="#zones/${esc(c.id)}">${ic('map')}Edit zones</a>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
@@ -494,7 +494,7 @@ function deleteGuard(id) {
 }
 
 /* ---------- Zone editor (UI4) ---------- */
-const ZTOOLS = { restricted: ['Restricted', '#E5484D', 'Anyone inside is reported'], curfew: ['After hours', '#F08C2B', 'Anyone inside during set hours'], loiter: ['Loitering', '#F2B705', 'Someone staying too long'], entry: ['Entry', '#2F9E8F', 'Two people entering together'], desk: ['Desk area', '#46A758', 'Where the operator sits (desk cameras)'], key: ['Key area', '#8E7CF0', 'Must always stay visible'], boundary: ['Wall top', '#E5484D', 'A line; climbing over it is reported'] };
+const ZTOOLS = { restricted: ['Restricted', '#E5484D', 'Anyone inside is reported'], curfew: ['After hours', '#F08C2B', 'Anyone inside during set hours'], loiter: ['Loitering', '#F2B705', 'Someone staying too long'], entry: ['Entry', '#2F9E8F', 'Two people entering together'], litter: ['No littering', '#3CC8B4', 'Someone drops a thing and walks away. Mark only the floor, not tables or seats'], desk: ['Desk area', '#46A758', 'Where the operator sits (desk cameras)'], key: ['Key area', '#8E7CF0', 'Must always stay visible'], boundary: ['Wall top', '#E5484D', 'A line; climbing over it is reported'] };
 let Z = null;
 ONROUTE.zones = (id) => { const c = camById(id); Z = c ? { id, tool: c.role === 'desk' ? 'desk' : 'restricted', draft: [], shapes: [...(c.zones || []).map((z) => ({ ...z })), ...(c.key_areas || []).map((z) => ({ ...z, type: 'key' })), ...(c.lines || []).map((z) => ({ ...z }))], name: c.name, role: c.role, operator: c.operator, v: Date.now() } : null; rerender(); };
 PAGES.zones = function (id) {
@@ -586,7 +586,7 @@ async function simFault() { const id = $('faultCam').value; const r = await post
 
 /* ---------- Review: people check the AI, and their answers train the next model ---------- */
 let REV = null, revT = null, revKey = null;
-const REV_DET = { fight: 'Fight', weapon: 'Weapon', robbery: 'Possible robbery', camera_tamper: 'Camera tamper', video_fake: 'Fake video', camera_offline: 'Camera offline', staff: 'Staff Watch', climb: 'Climbing', restricted: 'Restricted area', loiter: 'Loitering', unattended: 'Unattended bag', tailgate: 'Tailgating' };
+const REV_DET = { fight: 'Fight', weapon: 'Weapon', robbery: 'Possible robbery', camera_tamper: 'Camera tamper', video_fake: 'Fake video', camera_offline: 'Camera offline', staff: 'Staff Watch', climb: 'Climbing', restricted: 'Restricted area', loiter: 'Loitering', unattended: 'Unattended bag', tailgate: 'Tailgating', litter: 'Littering', fall: 'Person fell' };
 ONROUTE.review = () => { REV = null; revKey = null; const load = async () => { if (parts()[0] !== 'review') return; const r = await api('/api/review'); if (r.counts) { REV = r; rerender(); } clearTimeout(revT); revT = setTimeout(load, r.model && r.model.test && r.model.test.state === 'testing' ? 1500 : 6000); }; load(); };
 const revReload = () => { clearTimeout(revT); return api('/api/review').then((r) => { if (r.counts) { REV = r; rerender(); } revT = setTimeout(() => { if (parts()[0] === 'review') revReload(); }, 6000); }); };
 const revChip = (a) => `<span class="chip ${a === 'normal' ? 'ok' : a === 'unclear' ? '' : 'bad'}">${esc(REV.answers[a] || a)}</span>`;

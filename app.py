@@ -19,6 +19,8 @@ from camguard.auth import Auth, ROLES, SESSION_HOURS, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
 from camguard.posture import hands_up
+from camguard.litter import LitterWatch
+from camguard.fall import FallWatch
 from camguard import upkeep
 from camguard.telegram import API as TG_API, GuardBot
 from camguard.fight import FightModel, FightWatch, camera_level
@@ -275,7 +277,7 @@ class Cam:
         self.zones = cfg.get("zones", []); self.lines = cfg.get("lines", []); self.key_areas = cfg.get("key_areas", [])
         self.is_file = isinstance(source, str) and os.path.isfile(source)
         self.mon = CameraMonitor(self.id); self.auth = AuthenticityMonitor(self.id); self.apply_key_areas()
-        self.desk = DeskWatch(self.id, profile_cfg("staff")); self.scene = SceneWatch(self.id, profile_cfg("scene"))
+        self.desk = DeskWatch(self.id, profile_cfg("staff")); self.scene = SceneWatch(self.id, profile_cfg("scene")); self.litter = LitterWatch(); self.falls = FallWatch()
         self.jpg = None; self.raw = None; self.status = {"state": "connecting", "text": "Connecting", "metrics": {}}
         self.checks = {"tamper": "ok", "frozen": "ok", "loop": "ok", "time": "ok", "key_areas": "ok"}
         self.last_ok = None; self.offline_open = False; self.n = 0; self.stop = False
@@ -442,6 +444,13 @@ class Cam:
                 bags = [s for s in seen if s[2] != 0]; self.far = [s[:2] for s in seen if s[2] == 0]
             everyone = far_people(self.people, self.far, self.names); self.crowd = len(everyone)
             found = self.scene.step(everyone, bags if (self.det and self.n % 4 == 0) else None, fr.shape[1], fr.shape[0], self.zones, self.lines, now, fight_rule=not self.fight.on)
+            for box in self.falls.step(self.people, now):
+                found.append({"rule": "fall", "title": "Person fell and is not getting up", "level": "likely"}); self.scene.marks.append(box)
+            if self.det and self.n % 4 == 0:
+                clean = [z for z in self.zones if z.get("type") == "litter"]
+                for box in self.litter.step(fr, [p[1] for p in everyone], [z["pts"] for z in clean], now):
+                    x, y = (box[0] + box[2]) / 2 / fr.shape[1], box[3] / fr.shape[0]; name = next((z.get("name") for z in clean if vision.in_poly((x, y), z["pts"])), "")
+                    found.append({"rule": "litter", "title": "Possible littering" + (f": {name}" if name else ""), "level": "possible"}); self.scene.marks.append(box)
             for f in found:
                 inc = verifier.new("suspicious", f"{self.name}: {f['title']}", f["level"], self.id,
                                    f"{f['title']}. Seen by the {f['rule']} rule on {self.name}.")
@@ -512,7 +521,7 @@ class Cam:
         for z in self.zones + self.key_areas:
             pts = np.array([[int(x * w), int(y * h)] for x, y in z.get("pts", [])], np.int32)
             if len(pts) >= 3:
-                col = {"restricted": (60, 60, 230), "curfew": (40, 140, 240), "loiter": (40, 190, 240), "entry": (200, 160, 40), "desk": (120, 200, 90)}.get(z.get("type"), (220, 220, 220))
+                col = {"restricted": (60, 60, 230), "curfew": (40, 140, 240), "loiter": (40, 190, 240), "entry": (200, 160, 40), "desk": (120, 200, 90), "litter": (180, 200, 60)}.get(z.get("type"), (220, 220, 220))
                 cv2.polylines(vis, [pts], True, col, 1, cv2.LINE_AA)
         for ln in self.lines:
             if len(ln.get("pts", [])) == 2:
@@ -735,7 +744,7 @@ async def cam_config(cid: str, request: Request, u=Depends(need("cameras"))):
         c.source = src
     if j.get("role") in ("scene", "desk"): c.role = j["role"]
     if "operator" in j: c.operator = str(j["operator"]).strip()[:40]
-    if "zones" in j: c.zones = shapes(j["zones"], ("restricted", "curfew", "loiter", "entry", "desk"), 3)
+    if "zones" in j: c.zones = shapes(j["zones"], ("restricted", "curfew", "loiter", "entry", "litter", "desk"), 3)
     if "lines" in j: c.lines = shapes(j["lines"], ("boundary",), 2)
     if "key_areas" in j: c.key_areas = shapes(j["key_areas"], ("key",), 3); c.apply_key_areas()
     c.scene = SceneWatch(c.id, profile_cfg("scene"))

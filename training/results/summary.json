@@ -29,6 +29,24 @@
    "note": "The rule before this one found 4 and gave 3 false signals on the same clips. The new rule was chosen on these clips, so expect a little less on a new camera. On ordinary public CCTV it halves the false signals. Hands raised alone never raises an alert."
   },
   {
+   "name": "Person fell",
+   "clips": "Two people from a public fall set (GMDCSA-24) who were not used to build the rule",
+   "found": 13,
+   "of": 18,
+   "false": 5,
+   "normal": 42,
+   "note": "Falls from standing or walking to the floor. With falls onto a bed or from sitting it found 20 of 38. Push-ups and lying down on a bed fool it."
+  },
+  {
+   "name": "Littering",
+   "clips": "Pictures of bottles and cups placed on real CCTV where people walked, because no public littering CCTV was found",
+   "found": 38,
+   "of": 68,
+   "false": null,
+   "normal": null,
+   "note": "9 false alarms in 4 hours of ordinary CCTV with the whole picture as the zone. Mark only the floor to avoid most of them. Real littering clips must confirm this."
+  },
+  {
    "name": "Camera covered or blocked",
    "clips": "Our own shop clips of cloth, paper, tape and hand",
    "found": 6,

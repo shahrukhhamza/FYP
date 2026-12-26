@@ -6,7 +6,7 @@ Usage (the app must be running):
 
 labels.csv has one row per event, header: clip,event,start_s,end_s,role,zones
   clip     video file name, relative to the csv file
-  event    what happens: climb, loiter, restricted, curfew, entry, fight, unattended,
+  event    what happens: climb, loiter, restricted, curfew, entry, fight, unattended, litter, fall,
            asleep, phone, away, looking, robbery, camera_tamper, video_fake, or none (a normal clip)
   start_s, end_s   when it happens in the clip, in seconds (leave empty for none)
   role     scene (default) or desk (Staff Watch clips)

@@ -2,7 +2,7 @@
 """Counts CamGuard's false alarms per hour of ordinary CCTV, with the whole camera check of app.py, not only the models.
 
 The video is MEVA (Kitware and IARPA, CC BY 4.0): people act out ordinary things at a school, a bus station and a hospital, so every
-fight, weapon or hands-raised alert is false. Recordings are five minutes long and are downloaded one by one. The app's clock follows
+fight, weapon, fall, littering or hands-raised alert is false. Recordings are five minutes long and are downloaded one by one. The app's clock follows
 the video, so nothing is skipped on a slow computer. Same choice of recordings every time (--seed), two for each camera.
 train_weapon.py learns from every second camera in this set. Look at "unseen" for an honest number of a model trained with it.
 
@@ -36,6 +36,9 @@ def main():
     if a.report: return report(a.out)
     todo = recordings(a.seed, a.each)[a.part::a.parts]
     base = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="camguard_fa_"); os.chdir(base); sys.path.insert(0, base)
+    if a.parts > 1:                                                            # several at once: one core each is twice as fast as sharing them all
+        import cv2, torch, ultralytics.utils.torch_utils as tu
+        tu.NUM_THREADS = 1; torch.set_num_threads(1); cv2.setNumThreads(1)
     import cv2, app
     wall = time.time; clock = [wall()]; time.time = lambda: clock[0]
 
@@ -57,6 +60,7 @@ def main():
         clock[0] += 1000; t0 = clock[0]; events = []; real = app.threading.Thread; app.threading.Thread = NoThread
         c = app.Cam(os.path.basename(key), "rtsp://recording"); app.threading.Thread = real; app.cams[c.id] = c
         def alert(inc, im): events.append([round(clock[0] - t0, 1), inc["title"].split(": ", 1)[-1], inc.get("score")]); picture(c, im, "alert", len(events)) if im is not None else None
+        c.zones = [{"id": "all", "type": "litter", "name": "", "pts": [[0, 0], [1, 0], [1, 1], [0, 1]]}]      # the whole picture: harder than a zone on the floor only
         c.raise_incident = alert; c.ask = lambda *x: None; v = cv2.VideoCapture(f); fps = v.get(cv2.CAP_PROP_FPS) or 30; i = 0; due = 0.0; started = wall()
         num = {"weapon": 0, "hands": 0}; last = {"weapon": -99, "hands": -99}; people = []
         while v.grab():

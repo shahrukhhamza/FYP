@@ -36,7 +36,12 @@ BY_RULE = {"fight": {"brief": "Possible fight. Do not step in between them. Keep
                                  "Call the police (15) if it does not stop"]},
            "unattended": {"brief": "A bag was left alone. Do not touch or move it. Keep people away and look for the owner.",
                           "sla": {"ack": 60, "scene": 180},
-                          "actions": ["Do not touch or move the bag", "Keep people away from it", "Look for the owner", "Call the police (15) if no owner is found"]}}
+                          "actions": ["Do not touch or move the bag", "Keep people away from it", "Look for the owner", "Call the police (15) if no owner is found"]},
+           "fall": {"brief": "Someone fell and stays down. Go there now, check if they answer and do not move them.",
+                    "sla": {"ack": 30, "scene": 120},
+                    "actions": ["Check if the person answers and breathes", "Call an ambulance (1122)", "Do not move the person", "Keep people back until help comes"]},
+           "litter": {"brief": "Someone dropped a thing and walked away. Check the picture, speak politely and ask them to pick it up.",
+                      "actions": ["Check what was dropped", "Ask the person to pick it up", "Have the place cleaned"]}}
 
 REAL_ACTIONS = ["Person stopped and handed over", "Person sent away", "Police called", "Area secured", "Camera fixed",
                 "Operator replaced", "Other"]
@@ -50,7 +55,7 @@ def klass(kind): return CLASS.get(kind, "suspicious")
 def new(inc, now=None, sla=None, actions=None):
     now = now or time.time(); k = klass(inc["kind"]); own = BY_RULE.get(inc.get("rule"), {}); sla = sla or SLA[k]
     if own:
-        sla = {n: min(sla[n], own["sla"][n]) for n in own["sla"]}                    # a shorter limit set by the site stays
+        sla = {**sla, **{n: min(sla[n], v) for n, v in own.get("sla", {}).items()}}                    # a shorter limit set by the site stays
         if not actions or list(actions) == ACTIONS[k]: actions = own["actions"]      # steps the site wrote itself stay
     return {"stage": "detected", "t": {"detected": inc.get("t", now)}, "class": k, "sla": dict(sla),
             "brief": own.get("brief") or BRIEF[k], "guard": None, "tried": [], "checklist": [{"text": a, "done": False} for a in (actions or ACTIONS[k])],
