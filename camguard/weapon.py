@@ -11,9 +11,15 @@ from collections import deque
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEAPON_WORDS = ("gun", "pistol", "handgun", "rifle", "firearm", "weapon", "knife", "shotgun")
 COCO_WEAPON_LIKE = {"knife", "baseball bat", "scissors"}
-CONF = 0.35
-SIZE = 640                                # picture size for the model. At 416 it missed small guns and gave 6 false alarms on our 25 normal clips, at 640 only 1
+CONF = 0.45
+SIZE = 640                                # picture size for the model. At 416 it gave several times more false alarms on our own normal clips
 UNSURE = 0.2                              # weaker sightings raise nothing, but a person can be asked about them
+
+
+
+def same_place(a, b):
+    """Two boxes whose middles are closer than twice the larger box."""
+    return all(abs(a[i] + a[i + 2] - b[i] - b[i + 2]) / 2 < 2 * max(a[i + 2] - a[i], b[i + 2] - b[i]) for i in (0, 1))
 
 
 class WeaponPlugin:
@@ -23,7 +29,7 @@ class WeaponPlugin:
         self.kind = "none"
         self.name = "no model loaded"
         self.warning = ""
-        self.votes = {}
+        self.votes = {}; self.hot = {}
         self.faint = 0.0                                      # best sighting in the last picture, also below CONF
         try:
             from ultralytics import YOLO
@@ -67,8 +73,13 @@ class WeaponPlugin:
                 out.append({"label": label, "conf": round(float(b.conf), 2), "box": [int(v) for v in b.xyxy[0].tolist()]})
         return out
 
-    def vote(self, cam, found):
-        """Frame voting: needs 3 of the last 5 checks to see a weapon before it counts as a signal."""
+    def due(self, cam, n):
+        """Whether to look at picture number n: every second one, and every one for a second after a sighting. A short sighting is missed otherwise."""
+        return n % 2 == 1 or n - self.hot.get(cam, -99) <= 5
+
+    def vote(self, cam, found, n=0):
+        """Needs a weapon in about the same place in 3 of the last 5 looks before it counts as a signal. False sightings jump around."""
         q = self.votes.setdefault(cam, deque(maxlen=5))
-        q.append(1 if found else 0)
-        return sum(q) >= 3
+        q.append([d["box"] for d in found])
+        if found: self.hot[cam] = n
+        return any(sum(any(same_place(d["box"], b) for b in look) for look in q) >= 3 for d in found)

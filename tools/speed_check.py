@@ -12,7 +12,7 @@ import numpy as np
 from camguard import vision
 
 # how often the app uses each model for one busy camera, in times a second (see analyse_scene in app.py)
-TIMES = {"pose": 2.5, "people": 1.25, "weapon": 5 / 3, "fight": 1.0}
+TIMES = {"pose": 2.5, "people": 1.25, "weapon": 2.75, "fight": 1.0}
 SPARE = .75                     # the rest of the computer is left for video, clips and the web pages
 
 

@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""Checks a weapon model on whole video clips the way the app uses it: 5 pictures a second, alarm when 3 of the last 5 see a weapon.
+"""Tests the weapon model on short clips exactly as the app watches: 5 pictures a second, the app's own choice of pictures and votes.
 
-Usage:  python training/test_weapon.py --clips folder [--weights weights/weapon.pt] [--imgsz 640] [--conf 0.35]
-The folder needs labels.csv with the header clip,weapon (weapon is 1 or 0)."""
-import argparse, csv, os
-from collections import deque
+Usage:  python training/test_weapon.py --clips folder [--weights weights/weapon.pt]
+The folder needs labels.csv with the columns clip, weapon (1 or 0). Clips of people are never published: keep them on your computer.
+The app may start at any picture, so every clip is run from two starting points. A result like 2.5 means one clip worked from only one of them."""
+import argparse, csv, os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cv2
 from ultralytics import YOLO
+from camguard.weapon import WeaponPlugin
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ap = argparse.ArgumentParser(); ap.add_argument("--clips", required=True); ap.add_argument("--weights", default=f"{BASE}/weights/weapon.pt")
-ap.add_argument("--imgsz", type=int, default=640); ap.add_argument("--conf", type=float, default=.35); a = ap.parse_args()
-m = YOLO(a.weights); weapons = [i for i, n in m.names.items() if n in ("gun", "knife", "pistol", "rifle")]; res = []
+ap = argparse.ArgumentParser(); ap.add_argument("--clips", required=True); ap.add_argument("--weights"); a = ap.parse_args()
+w = WeaponPlugin(); res = []
+if a.weights: w.model, w.kind = YOLO(a.weights), "custom"
 for r in csv.DictReader(open(f"{a.clips}/labels.csv", newline="")):
-    v = cv2.VideoCapture(f"{a.clips}/{r['clip']}"); q = deque(maxlen=5); alarm = False; last = -1; best = 0
-    while True:
-        ok, f = v.read()
-        if not ok: break
+    v = cv2.VideoCapture(f"{a.clips}/{r['clip']}"); frames = []; last = -1
+    while v.grab():
         t = v.get(cv2.CAP_PROP_POS_MSEC) / 1000
         if t - last < .2: continue
-        last = t; c = max(m.predict(f, imgsz=a.imgsz, conf=.05, classes=weapons, verbose=False)[0].boxes.conf.tolist() or [0]); best = max(best, c)
-        q.append(c >= a.conf); alarm |= sum(q) >= 3
-    res.append((int(r["weapon"]), alarm)); print(r["clip"], "weapon" if res[-1][0] else "normal", "ALARM" if alarm else "-", f"best {best:.2f}", flush=True)
+        last = t; f = v.retrieve()[1]; frames.append(cv2.resize(f, (960, int(960 * f.shape[0] / f.shape[1]))) if f.shape[1] > 960 else f)
+    seen = {}; hit = 0
+    for start in (0, 1):
+        cam = f"{r['clip']}-{start}"; alarm = False
+        for i, f in enumerate(frames):
+            if not w.due(cam, i + start): continue
+            if i not in seen: seen[i] = w.detect(f)
+            alarm |= w.vote(cam, seen[i], i + start)
+        hit += alarm / 2
+    res.append((int(r["weapon"]), hit)); print(r["clip"], "weapon" if res[-1][0] else "normal", {0: "-", .5: "ALARM from one start", 1: "ALARM"}[hit], flush=True)
 yes, no = [x for y, x in res if y], [x for y, x in res if not y]
 print(f"clips with a weapon found: {sum(yes)}/{len(yes)}, false alarms: {sum(no)}/{len(no)}")

@@ -12,6 +12,7 @@ Data (all downloaded by this script, no key needed):
   coco    COCO 2017: people with phones, remotes and bottles, and pictures with nothing to report
   kag1    Guns and Knives Detection in CCTV Videos (Kaggle, kruthisb999)
   kag2    Gun Detection (Kaggle, ugorjiir)
+  normal  normal CCTV clips of the fight model's data (RWF-2000 CC BY 4.0, UCF-Crime, AIRTLab), as pictures without a weapon
   haris   HARIS Weapon Detection Dataset, Imam Abdulrahman Bin Faisal University (Zenodo 24046984), CC BY-SA 4.0
 
 Honest numbers: tests are the official sohas test pictures, one whole CCTV camera (Cam5) that is never trained on, and our
@@ -149,6 +150,47 @@ def haris(root, smoke):
     return out
 
 
+def normal_cctv(root, smoke):
+    """Normal CCTV without a weapon, from the fight model's training clips. Looking at the false alarms showed shoes, bags, dark sleeves
+    and empty hands seen from above, which the other sources hardly have. Only clips marked normal, and never a test clip."""
+    from train_fight_v2 import get_rwf, get_ucf, get_airt
+    from train_fight import get_surv
+    d = f"{root}/normal"; os.makedirs(d, exist_ok=True); clips = []; f = os.path.join(os.path.dirname(root.rstrip("/")) or ".", "fight"); os.makedirs(f, exist_ok=True)
+    for fn in (get_rwf, get_ucf, get_airt, get_surv):
+        try: clips += fn(f)
+        except Exception as e: print("!! SKIPPED clips", fn.__name__, type(e).__name__, e, flush=True)
+    # the surveillance clips are the app's false alarm test: their pictures are only used to remove copies of them
+    jobs = [(c["path"], f"{d}/{c['src']}_{n}", "ref" if c["src"] == "surv" else "train", 2 if c["src"] == "airt" else 3) for n, c in enumerate(clips) if c["src"] == "surv" or (not c["y"] and c["part"] == "train")]
+    def cut(j):
+        p, o, part, k = j; v = cv2.VideoCapture(p); n = int(v.get(cv2.CAP_PROP_FRAME_COUNT)); out = []
+        for q in range(k):
+            v.set(cv2.CAP_PROP_POS_FRAMES, int(n * (q + .5) / k)); ok, im = v.read()
+            if not ok: continue
+            if im.shape[1] > 960: im = cv2.resize(im, (960, int(960 * im.shape[0] / im.shape[1])), interpolation=cv2.INTER_AREA)
+            cv2.imwrite(f"{o}_{q}.jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 92]); out.append((f"{o}_{q}.jpg", [], part, "normal"))
+        return out
+    with ThreadPoolExecutor(8) as ex: return [i for r in ex.map(cut, jobs[:40] if smoke else jobs) for i in r]
+
+
+def zoomed(item, d, n, rnd):
+    """A closer look at part of a picture, so the model also learns weapons and harmless things when the app zooms in. None if it does not help."""
+    p, b, part, src = item; im = cv2.imread(p)
+    if im is None: return None
+    H, W = im.shape[:2]
+    if b:
+        t = rnd.choice(b); big = max(t[3] * W, t[4] * H)
+        if big > .15 * max(W, H): return None                                  # already large in the picture
+        s = int(max(160, big * rnd.uniform(4, 9))); cx, cy = (t[1] + rnd.uniform(-.3, .3) * s / W) * W, (t[2] + rnd.uniform(-.3, .3) * s / H) * H
+    else: s = int(min(W, H) * rnd.uniform(.35, .7)); cx, cy = rnd.uniform(.2, .8) * W, rnd.uniform(.3, .8) * H
+    s = min(s, W, H); x, y = int(min(max(0, cx - s / 2), W - s)), int(min(max(0, cy - s / 2), H - s)); out = []
+    for c, u, v, w, h in b:
+        x0, y0, x1, y1 = max(x, (u - w / 2) * W), max(y, (v - h / 2) * H), min(x + s, (u + w / 2) * W), min(y + s, (v + h / 2) * H)
+        if x1 <= x0 or y1 <= y0: continue
+        if (x1 - x0) * (y1 - y0) < .5 * w * W * h * H: return None              # cut in half: neither a weapon nor empty
+        out.append((c, ((x0 + x1) / 2 - x) / s, ((y0 + y1) / 2 - y) / s, (x1 - x0) / s, (y1 - y0) / s))
+    q = f"{d}/{n}.jpg"; cv2.imwrite(q, im[y:y + s, x:x + s], [cv2.IMWRITE_JPEG_QUALITY, 92]); return q, out
+
+
 def site(d):
     """False weapon alarms from CamGuard's Review page: pictures without a weapon."""
     return [(p, [], "train", "site") for p in sorted(glob.glob(f"{d}/weapon_none/*.jpg"))]
@@ -169,7 +211,7 @@ def code(p):
 
 def build(a):
     items = []
-    for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle, haris)):
+    for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle, haris, normal_cctv)):
         try: got = fn(a.data, a.smoke); items += got; print(fn.__name__, len(got), flush=True)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True)
     if a.site: got = site(a.site); items += got; print("site", len(got), flush=True)
@@ -184,14 +226,18 @@ def build(a):
         out.append(i)
     print(f"removed {copies} training pictures that copy a test picture", flush=True)
     root = os.path.abspath(f"{a.data}/yolo"); shutil.rmtree(root, ignore_errors=True); rnd = random.Random(3); stat = collections.Counter()
+    zd = f"{a.data}/zoomed"; os.makedirs(zd, exist_ok=True); more = []; out = [i for i in out if i[2] != "ref"]
     for n, (p, b, part, src) in enumerate(out):
         if part == "train" and rnd.random() < .05: part = "val"
         for k in ("images", "labels"): os.makedirs(f"{root}/{part}/{k}", exist_ok=True)
+        if part == "train" and src in ("cctv", "haris", "kag1", "normal", "sohas") and (z := zoomed((p, b, part, src), zd, n, rnd)): more.append((z[0], z[1], "train", src))
         for k in range(4 if part == "train" and src == "cctv" else 1):         # real CCTV is what our cameras see, but only 2% of the pictures
             os.symlink(os.path.abspath(p), f"{root}/{part}/images/{src}_{n}_{k}.jpg")
             open(f"{root}/{part}/labels/{src}_{n}_{k}.txt", "w").write("\n".join("%d %.5f %.5f %.5f %.5f" % t for t in b))
         stat[f"{part}/{src}"] += 1
         for t in b: stat[f"{part}/{NAMES[t[0]]}"] += 1
+    for n, (p, b, part, src) in enumerate(more):
+        os.symlink(os.path.abspath(p), f"{root}/train/images/zoom_{n}.jpg"); open(f"{root}/train/labels/zoom_{n}.txt", "w").write("\n".join("%d %.5f %.5f %.5f %.5f" % t for t in b)); stat[f"train/zoomed {src}"] += 1
     print(json.dumps(stat, indent=1, sort_keys=True), flush=True); ys = {}
     for t in [d for d in sorted(os.listdir(root)) if d.startswith("test_")] + ["val"]:
         ys[t] = f"{root}/{t}.yaml"; json.dump({"path": root, "train": "train/images", "val": f"{t}/images", "names": dict(enumerate(NAMES))}, open(ys[t], "w"))   # JSON is valid YAML
@@ -201,10 +247,14 @@ def build(a):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data_weapon"); ap.add_argument("--out", default="out_weapon"); ap.add_argument("--model", default="yolo26s.pt")
     ap.add_argument("--epochs", type=int, default=80); ap.add_argument("--imgsz", type=int, default=640); ap.add_argument("--batch", type=int, default=16)
-    ap.add_argument("--lr", type=float, default=1e-4); ap.add_argument("--resume", action="store_true"); ap.add_argument("--hours", type=float); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--site", help="unpacked training export of CamGuard's Review page"); a = ap.parse_args()
+    ap.add_argument("--lr", type=float, default=1e-4); ap.add_argument("--resume", action="store_true"); ap.add_argument("--hours", type=float); ap.add_argument("--smoke", action="store_true"); ap.add_argument("--built", action="store_true", help="use the pictures another run already prepared in --data"); ap.add_argument("--site", help="unpacked training export of CamGuard's Review page"); a = ap.parse_args()
     os.makedirs(a.data, exist_ok=True); os.makedirs(a.out, exist_ok=True); a.out = os.path.abspath(a.out)
     from ultralytics import YOLO
-    ys, stat = build(a)
+    ready = f"{a.data}/ready.json"
+    if a.built: ys, stat = json.load(open(ready))
+    else:
+        if os.path.exists(ready): os.remove(ready)
+        ys, stat = build(a); json.dump([ys, stat], open(f"{ready}.part", "w")); os.rename(f"{ready}.part", ready)
     last = f"{a.out}/run/weights/last.pt"
     if a.resume and os.path.exists(last): YOLO(last).train(resume=True)
     else:

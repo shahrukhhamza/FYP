@@ -135,7 +135,9 @@ We also trained a larger model (MViT). In the app's way of watching it found 37 
 
 ## Weapon model
 
-`weights/weapon.pt` is a YOLO model trained on Kaggle (`training/train_weapon.py`) with three classes: gun, knife and object (phone, wallet and other things held like a weapon, which never raise an alert). It looks at 640-pixel pictures. Three of the last five looks must agree. On our own shop clips it found 3 of 6 weapon clips and gave 1 false alarm in 25 normal clips; the first model found 0 of 6 and gave 2. The picture size was chosen on these same clips, so expect a little less on a new camera. Small and far weapons are still missed.
+`weights/weapon.pt` is a YOLO model trained on Kaggle (`training/train_weapon.py`) with three classes: gun, knife and object (phone, wallet and other things held like a weapon, which never raise an alert). It looks at 640-pixel pictures, every second one, and every one for a second after a sighting. An alert needs a weapon in about the same place in three of the last five looks, because false sightings jump around. On 37 of our own shop clips that were not used to train it, watched exactly as the app does, it found 7 of 12 weapon clips (close 4.5 of 6, small or far 2.5 of 6) with no false alarm in 25 normal clips. About 1 of 38 normal public CCTV clips and 3 to 4 of 38 fight clips gave a false alarm. The rule was chosen on these same clips, so expect a little less on a new camera.
+
+We also tried zooming in on each person before looking for a weapon. It found a little more but gave several times more false alarms (sleeves, shoes, bags and hands), so it is not used. The next training (`training/train_weapon.py`) adds normal CCTV pictures and zoomed-in pictures to fix this. To repeat the test: `python training/test_weapon.py --clips <folder>`
 
 Data to cite in the report:
 - Real Life Violence Situations: Soliman et al., "Violence Recognition from Videos using Deep Learning Techniques", 2019.
@@ -167,7 +169,7 @@ Quickest: open Drills, then Start the demo. A recorded CCTV fight plays as a cam
 ## Security notes (for the report)
 - Run it on a trusted network or behind HTTPS (a reverse proxy). Over plain http the cookie is not encrypted.
 - Accounts are local to this machine. There is no email reset: an administrator resets passwords. If the administrator forgot theirs, stop the app and run `python tools/reset_password.py`.
-- Weapon detections need a human to confirm; small and far weapons are often missed (3 of 6 found on our own clips).
+- Weapon detections need a human to confirm; small and far weapons are often missed (about 2.5 of 6 found on our own clips).
 - Faces in snapshots and clips are blurred by default. Desk cameras are used only for attention checks.
 
 ## When the real cameras arrive

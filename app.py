@@ -414,9 +414,9 @@ class Cam:
         self.draw(fr, now, marks)
 
     def analyse_scene(self, fr, now, state, text, marks):
-        if weapon.model is not None and self.n % 3 == 0:
+        if weapon.model is not None and weapon.due(self.id, self.n):
             found = weapon.detect(fr); self.weapon_found = found
-            seen3 = weapon.vote(self.id, bool(found)); self.faint.append(0.0 if seen3 else weapon.faint)
+            seen3 = weapon.vote(self.id, found, self.n); self.faint.append(0.0 if seen3 else weapon.faint)
             if sum(f > 0 for f in self.faint) >= 2 and now - self.weapon_seen > 20 and not seen3: self.ask("weapon", max(self.faint), now)
             if seen3:
                 self.weapon_seen = now

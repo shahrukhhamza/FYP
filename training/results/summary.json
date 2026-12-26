@@ -12,12 +12,12 @@
   },
   {
    "name": "Weapon",
-   "clips": "Our own shop clips that were not used in training",
-   "found": 3,
-   "of": 6,
-   "false": 1,
+   "clips": "37 of our own shop clips, none used to train this model, watched exactly as the app does",
+   "found": 7,
+   "of": 12,
+   "false": 0,
    "normal": 25,
-   "note": "The model before this one found 0 of 6 and gave 2 false alarms. The picture size was chosen on these same clips, so expect a little less on a new camera. Still the weakest part: small and far weapons are missed. More of our own clips are being recorded."
+   "note": "Close weapons 4.5 of 6, small or far ones 2.5 of 6 (half means it depended on when the app started looking). About 1 of 38 normal public CCTV clips gave a false alarm, and 3 to 4 of 38 fight clips. The settings were chosen on these clips, so expect a little less on a new camera. Still the weakest part."
   },
   {
    "name": "Hands raised",
