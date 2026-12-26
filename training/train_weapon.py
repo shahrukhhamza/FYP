@@ -14,6 +14,8 @@ Data (all downloaded by this script, no key needed):
   kag2    Gun Detection (Kaggle, ugorjiir)
   normal  normal CCTV clips of the fight model's data (RWF-2000 CC BY 4.0, UCF-Crime, AIRTLab), as pictures without a weapon
   haris   HARIS Weapon Detection Dataset, Imam Abdulrahman Bin Faisal University (Zenodo 24046984), CC BY-SA 4.0
+  simuletic  five free samples by Simuletic (Hugging Face), CC BY-NC-SA 4.0: 722 generated CCTV views of guns and knives, two of the
+             sets half filled with crisp bags and umbrellas, which look like a gun from far away
 
 Honest numbers: tests are the official sohas test pictures, one whole CCTV camera (Cam5) that is never trained on, and our
 own shop clips (tools: test_weapon.py). Training pictures that are near-copies of a test picture are removed.
@@ -35,6 +37,8 @@ OI_CLASS = {"/m/0gxl3": 0, "/m/06c54": 0, "/m/06nrc": 0, "/m/04ctx": 1, "/m/058q
 OI_MAX = {0: 6000, 1: 2500, 2: 3500}
 COCO_IMG = "https://s3.amazonaws.com/images.cocodataset.org/train2017"
 COCO_LAB = "https://github.com/ultralytics/assets/releases/download/v0.0.0/coco2017labels.zip"
+SIM = {"cctv-weapon-dataset": {1: 0}, "Weapon_Detection_Dataset_Handgun_vs_BagOfChips": {1: 2, 2: 0}, "CCTV_Weapon_Detection_Rifles_vs_Umbrellas": {1: 0, 2: 2},
+       "cctv-knife-detection-dataset": {1: 1}, "CCTV_ATM_Robbery_Detection_Dataset_Gun_Knife": {2: 0, 3: 1}}      # their class number: ours
 COCO_MAP = {43: 1, 67: 2, 65: 2, 39: 2, 76: 2, 78: 2}                    # knife; phone, remote, bottle, scissors, hair dryer
 
 
@@ -150,6 +154,19 @@ def haris(root, smoke):
     return out
 
 
+def simuletic(root, smoke):
+    out = []
+    for name, m in SIM.items():
+        d = f"{root}/sim/{name}"; os.makedirs(d, exist_ok=True); web = f"https://huggingface.co/datasets/Simuletic/{name}/resolve/main/"
+        with urllib.request.urlopen(f"https://huggingface.co/api/datasets/Simuletic/{name}/tree/main?recursive=true&limit=1000", timeout=60) as r: files = [f["path"] for f in json.load(r) if f["type"] == "file"]
+        ims = {os.path.splitext(os.path.basename(f))[0]: f for f in files if "/images/" in f}; labs = {os.path.splitext(os.path.basename(f))[0]: f for f in files if "/labels/" in f}
+        both = sorted(ims.keys() & labs.keys()); pic = {k: f"{d}/{k}{os.path.splitext(ims[k])[1].lower()}" for k in both}
+        ok = zip(grab([(web + ims[k], pic[k]) for k in both]), grab([(web + labs[k], f"{d}/{k}.txt") for k in both]))
+        for k, good in zip(both, ok):
+            if all(good): out.append((pic[k], [(m[int(x[0])], *box(x[1:])) for x in (l.split() for l in open(f"{d}/{k}.txt")) if len(x) >= 5 and int(x[0]) in m], "train", "sim"))
+    return out
+
+
 def normal_cctv(root, smoke):
     """Normal CCTV without a weapon, from the fight model's training clips. Looking at the false alarms showed shoes, bags, dark sleeves
     and empty hands seen from above, which the other sources hardly have. Only clips marked normal, and never a test clip."""
@@ -211,7 +228,7 @@ def code(p):
 
 def build(a):
     items = []
-    for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle, haris, normal_cctv)):
+    for fn in (sohas, openimages, coco) + (() if a.smoke else (cctv, kaggle, haris, simuletic, normal_cctv)):
         try: got = fn(a.data, a.smoke); items += got; print(fn.__name__, len(got), flush=True)
         except Exception as e: print("!! SKIPPED", fn.__name__, type(e).__name__, e, flush=True)
     if a.site: got = site(a.site); items += got; print("site", len(got), flush=True)
@@ -230,8 +247,8 @@ def build(a):
     for n, (p, b, part, src) in enumerate(out):
         if part == "train" and rnd.random() < .05: part = "val"
         for k in ("images", "labels"): os.makedirs(f"{root}/{part}/{k}", exist_ok=True)
-        if part == "train" and src in ("cctv", "haris", "kag1", "normal", "sohas") and (z := zoomed((p, b, part, src), zd, n, rnd)): more.append((z[0], z[1], "train", src))
-        for k in range(4 if part == "train" and src == "cctv" else 1):         # real CCTV is what our cameras see, but only 2% of the pictures
+        if part == "train" and src in ("cctv", "haris", "kag1", "normal", "sohas", "sim") and (z := zoomed((p, b, part, src), zd, n, rnd)): more.append((z[0], z[1], "train", src))
+        for k in range({"cctv": 4, "sim": 2}.get(src, 1) if part == "train" else 1):         # real CCTV is what our cameras see, but only 2% of the pictures
             os.symlink(os.path.abspath(p), f"{root}/{part}/images/{src}_{n}_{k}.jpg")
             open(f"{root}/{part}/labels/{src}_{n}_{k}.txt", "w").write("\n".join("%d %.5f %.5f %.5f %.5f" % t for t in b))
         stat[f"{part}/{src}"] += 1
