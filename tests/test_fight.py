@@ -44,3 +44,15 @@ def test_answers_reach_the_camera(server, sign_in):
             assert sign_in("admin").post(f"/api/incident/{i['id']}/reject").status_code == 200
             assert w.level == (server.fight_model.level if n == 0 else pytest.approx(.72))
     finally: del server.cams["cx"]
+
+
+def test_two_models_give_one_answer(monkeypatch):
+    m = FightModel(); assert m.second is not None and m.level == .55 and m.second.second is None
+    for a, b, want in ((.9, .5, .7), (.05, 1.0, .025)):
+        monkeypatch.setattr(m, "_score", lambda f: a); monkeypatch.setattr(m.second, "_score", lambda f: b); assert m.score(FRAMES) == pytest.approx(want)
+
+
+def test_a_site_model_runs_alone():
+    from camguard.vision import BASE
+    m = FightModel(f"{BASE}/weights/fight.pt"); assert m.second is None and m.level != .55
+    m.swap(None); assert m.second is not None

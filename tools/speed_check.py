@@ -54,6 +54,7 @@ def main():
         if fight and fight.net is not None:
             window = [cv2.resize(f, (fight.size, fight.size), interpolation=cv2.INTER_AREA) for f in frames[:11]]        # the size FightWatch.see keeps
             ms["fight"] = middle(lambda f: fight.score(window), frames, 6)
+            if there[i] == "fight.pt" and os.path.isfile(f"{BASE}/weights/fight_second.pt"): ms["fight"] *= 2      # when something happens the second model looks too
         for kind, names in (("pose", vision.POSE), ("people", vision.PEOPLE)):
             m = vision.yolo(names[i])
             if m is None: raise SystemExit(f"weights/{names[i]} is missing or cannot be read ({vision.MODEL_ERR.get(names[i])}).")

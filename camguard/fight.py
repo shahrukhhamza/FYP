@@ -3,6 +3,9 @@
 Two files can be there: weights/fight_large.pt (MViT-v2, more accurate, about twice the time) and weights/fight.pt (S3D). The large
 one is used unless the speed check found this computer too slow for it.
 
+weights/fight_second.pt is a second S3D from a later training, with more ordinary CCTV in it. The two make different mistakes, so when
+the first one sees anything at all the second is asked too, and the average counts. A model that the site trained itself runs alone.
+
 The model looks at about two seconds of movement, not one picture. It runs about once a second and only while two or
 more people are in view. One window over the alarm level is not enough: two of the last three must agree.
 All cameras share one model and one worker thread, so the video never waits for it. If the file is missing, the
@@ -18,6 +21,7 @@ MEAN, STD = np.array((0.43216, 0.394666, 0.37645), np.float32), np.array((0.2280
 PIC_S = 0.17                    # about five pictures a second, as in training
 GAP_S = 3.0                     # a busy computer often pauses for about a second; that must not wipe what was already seen
 HOLE_S = 0.9                    # two seconds with a longer hole look like a sudden jump, so they are not judged
+SECOND_FROM, TOGETHER = 0.1, 0.55      # below this score the second model is not asked (they could hardly reach the level); alarm level for their average
 UNSURE = 0.6                    # from this share of the alarm level a moment is worth asking a person about
 HIGHEST = 0.8                   # guards' answers can raise a camera's alarm level this far. Most real fights score above 0.9
 TAUGHT_DAYS = 60                # older answers no longer count: the camera or the place may have changed
@@ -36,14 +40,14 @@ def camera_level(base, answers, now):
 
 class FightModel:
     def __init__(self, path=None):
-        self.net = self.fast = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight"); self.load(path)
+        self.net = self.fast = self.second = None; self.pool = ThreadPoolExecutor(1, thread_name_prefix="fight"); self.load(path)
 
     @property
     def on(self): return self.net is not None
 
     def load(self, path=None):
         """Keeps the model that is running when the new file cannot be read. Returns whether it worked."""
-        path = path or f"{BASE}/weights/{pick(FIGHT)}"
+        own, path = bool(path), path or f"{BASE}/weights/{pick(FIGHT)}"
         if not os.path.isfile(path): MODEL_ERR["fight.pt"] = "weight file missing"; return False
         try:
             import torch
@@ -57,7 +61,12 @@ class FightModel:
             self.frames, self.seconds, self.size, self.level = c["frames"], c["seconds"], c["size"], c["threshold"]
             self.mean, self.std = (np.float32(.45), np.float32(.225)) if large else (MEAN, STD)
             self.fast = self.convert(net.eval(), torch) if intel() else None
-            self.torch, self.net = torch, net.eval().to(self.dev, memory_format=torch.channels_last_3d); MODEL_ERR.pop("fight.pt", None); return True
+            self.torch, self.net = torch, net.eval().to(self.dev, memory_format=torch.channels_last_3d); MODEL_ERR.pop("fight.pt", None); self.second = None
+            more = f"{BASE}/weights/fight_second.pt"
+            if not own and os.path.basename(path) == "fight.pt" and os.path.isfile(more):
+                m = FightModel(more)
+                if m.on and (m.frames, m.seconds, m.size) == (self.frames, self.seconds, self.size): self.second, self.level, self.since = m, TOGETHER, max(self.since, m.since)
+            return True
         except Exception as e:
             if self.net is None: MODEL_ERR["fight.pt"] = type(e).__name__
             return False
@@ -78,6 +87,11 @@ class FightModel:
 
     def score(self, frames):
         """0..1: how much this window of BGR frames looks like a fight."""
+        s = self._score(frames)
+        if self.second is None: return s
+        return (s + self.second.score(frames)) / 2 if s >= SECOND_FROM else s / 2
+
+    def _score(self, frames):
         pick = [frames[i] for i in np.linspace(0, len(frames) - 1, self.frames).round().astype(int)]
         x = (np.stack(pick)[..., ::-1].astype(np.float32) / 255 - self.mean) / self.std
         if self.fast is not None:

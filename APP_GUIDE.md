@@ -127,7 +127,8 @@ Tested on clips it never saw. Clips from the same source video are never in both
 
 | Test | Clips | Right | Fights found | False alarms |
 |---|---|---|---|---|
-| CCTV, as the app watches (5 pictures a second) | 76 | 90.8% | 35 of 38 | 4 of 38 |
+| **Both models together**, CCTV, as the app watches (5 pictures a second) | 76 | 93.4% | 35 of 38 | 2 of 38 |
+| First model alone, same test | 76 | 90.8% | 35 of 38 | 4 of 38 |
 | CCTV, full video | 76 | 82.9% | 31 of 38 | 6 of 38 |
 | Phone and web videos | 302 | 94.4% | 139 of 151 | 5 of 151 |
 | Street and CCTV fights (RWF-2000) | 400 | 86.0% | 164 of 200 | 20 of 200 |
@@ -135,6 +136,18 @@ Tested on clips it never saw. Clips from the same source video are never in both
 | Hugs, high fives and rough play (AIRTLab) | 44 | 84.1% | 20 of 20 | 7 of 24 |
 
 Each number is for one short clip, not for a full day of video, and the CCTV test is small. The first model (`training/results/first_model/`) found 28 of 38 with 4 false alarms on the first test and was slightly better on phone and web videos (144 of 151, 3 false). On the same CCTV clips the older rule found 0 of 38 fights.
+
+**Two models as a team (27 December 2026).** `weights/fight_second.pt` is the same kind of network from a later training that also saw ordinary CCTV. Alone it is about as good as the first (33 of 38, 1 false alarm). They make different mistakes, so the app takes the average of both, with the alarm level at 0.55. The second one is asked only when the first sees anything at all, so a quiet camera costs nothing extra. Compared in the way the app watches, two of three windows in a row:
+
+| Test | First model alone | Both together |
+|---|---|---|
+| CCTV fights found | 35 of 38 | 35 of 38 |
+| CCTV false alarms | 5 of 38 | 2 of 38 |
+| Hugs, high fives and rough play called a fight (AIRTLab, partly seen in training) | 4 of 30 | 1 of 30 |
+| Alerts in 14 busy MEVA recordings, some from cameras the second model learned from | 6 | 0 |
+| Alerts in 24 other MEVA recordings (2 hours), from cameras it never learned from | 3 | 0 |
+
+The level was chosen on these same tests, and anything from 0.45 to 0.6 gives nearly the same result, but expect a little less on a new camera. The other rows in the first table are for the first model alone.
 
 We also trained a larger model (MViT). In the app's way of watching it found 37 of 38 but gave 6 false alarms and took about twice as long, so the total was the same and we did not use it. If a `weights/fight_large.pt` is ever added, the app uses it on fast computers.
 
@@ -150,7 +163,7 @@ Both are rules without a trained model of their own, so they need no training wh
 
 **Falls** (`camguard/fall.py`) use the body points: upright, then flat within about three seconds with a deep drop of the shoulders, and still down three seconds later. It needs no zone. Tested on the GMDCSA-24 videos (Alam et al., MIT licence). It was built with two of the four people there: 35 of 41 falls, no false alarm in 39 everyday clips. On the other two people it found 13 of 18 falls from standing or walking to the floor, and 20 of 38 when falls onto a bed or from sitting are counted too, with 5 false alarms in 42 clips (push-ups, floor exercises and lying down on a bed). Most missed falls are ones where the pose model loses the person on the floor.
 
-The false alarm count above was repeated with both new checks and the new hands-raised rule switched on 56 recordings, 4.7 hours: 6 possible fights and, with the whole picture as the zone, 8 possible litterings; the soft-shadow check in `litter.py` was added after this run. No false fall, unattended bag or robbery alarm came up. Most of these cameras are quiet, so a busy camera will give more.
+The false alarm count above was repeated with both new checks and the new hands-raised rule switched on 56 recordings, 4.7 hours: 6 possible fights and, with the whole picture as the zone, 8 possible litterings; the soft-shadow check in `litter.py` was added after this run. No false fall, unattended bag or robbery alarm came up. The 6 possible fights are from before the second fight model; with it the same recordings give none. Most of these cameras are quiet, so a busy camera will give more.
 
 ## Loitering and left objects
 
@@ -162,7 +175,7 @@ The false alarm count above was repeated with both new checks and the new hands-
 
 `weights/weapon.pt` is a YOLO model trained on Kaggle (`training/train_weapon.py`) with three classes: gun, knife and object (phone, wallet and other things held like a weapon, which never raise an alert). It looks at 640-pixel pictures, every second one, and every one for a second after a sighting. An alert needs a weapon in about the same place in three of the last five looks, because false sightings jump around. A box over more than a third of the picture is ignored. On 37 of our own shop clips that were not used to train it, watched exactly as the app does, it found 7 of 12 weapon clips (close 4.5 of 6, small or far 2.5 of 6) with no false alarm in 25 normal clips. About 1 of 38 normal public CCTV clips and 3 to 4 of 38 fight clips gave a false alarm. The rule was chosen on these same clips, so expect a little less on a new camera.
 
-We also tried zooming in on each person before looking for a weapon. It found a little more but gave several times more false alarms (sleeves, shoes, bags and hands), so it is not used. The next training (`training/train_weapon.py`) adds normal CCTV pictures and zoomed-in pictures to fix this. To repeat the test: `python training/test_weapon.py --clips <folder>`
+We also tried zooming in on each person before looking for a weapon. It found a little more but gave several times more false alarms (sleeves, shoes, bags and hands), so it is not used. The next training (`training/train_weapon.py`) adds normal CCTV pictures and zoomed-in pictures to fix this. The training of 27 December did use them, and it was worse: 1.5 of 12 weapon clips at the same setting, and more false alarms than weapons gained at lower settings. So the model from 26 December stays. To repeat the test: `python training/test_weapon.py --clips <folder>`
 
 Data to cite in the report:
 - Real Life Violence Situations: Soliman et al., "Violence Recognition from Videos using Deep Learning Techniques", 2019.
