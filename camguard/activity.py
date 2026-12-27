@@ -3,17 +3,19 @@
 Zones and lines are drawn per camera in Setup, in 0..1 units of the picture, so they survive a resolution change.
   restricted  anyone inside is reported
   curfew      anyone inside during the zone's hours (for example 23:00-06:00) is reported
-  loiter      someone who stays inside longer than loiter_s is reported
+  loiter      someone who stays inside longer than loiter_s is reported (see stay.py)
   entry       two different people entering within 3 s is reported as possible tailgating
   boundary    (a line along the top of a wall or fence) a person whose hips or knees rise above it is climbing
 Fights: the trained model in fight.py. Without its file: two people close together with fast arm movement for about 2 s.
 Unattended object: a bag, backpack or suitcase that stays still with nobody near it for unattended_s.
+Other objects, and bags the model does not recognise: left_objects() in litter.py.
 
 Every rule reports at most once per person per zone (or once per object), so one event never floods the queue.
 """
 import time
 from collections import defaultdict, deque
 import numpy as np
+from .stay import StayWatch
 from .vision import in_poly, line_y_at, in_window
 
 DEFAULTS = {"loiter_s": 60, "unattended_s": 60, "fight_s": 2.0, "tailgate_s": 3.0}
@@ -62,6 +64,7 @@ class SceneWatch:
         self.cam_id = cam_id
         self.cfg = {**DEFAULTS, **(cfg or {})}
         self.first_seen = defaultdict(dict)          # zone id -> track id -> time first seen inside
+        self.stays = defaultdict(StayWatch)          # loitering zone id -> how long each person has been there
         self.reported = set()                        # (rule, zone, track)
         self.entries = defaultdict(deque)            # zone id -> deque of (t, track) entering
         self.inside_prev = defaultdict(set)
@@ -72,8 +75,9 @@ class SceneWatch:
         self.bags = {}                               # track -> {"pos", "since", "still_since"}
         self.marks = []                              # boxes to draw for the last frame
 
-    def step(self, people, bags, w, h, zones, lines, now, clock=None, fight_rule=True):
-        """people: list of (track_id, box, kp); bags: list of (track_id, box, cls), or None when bags were not looked for this frame. Returns list of findings."""
+    def step(self, people, bags, w, h, zones, lines, now, clock=None, fight_rule=True, looks=None):
+        """people: list of (track_id, box, kp); bags: list of (track_id, box, cls), or None when bags were not looked for this frame.
+        looks: {track_id: stay.look(...)}, used to keep counting for a loitering person who gets a new number. Returns list of findings."""
         clock = clock or time.strftime("%H:%M")
         out, self.marks = [], []
         feet = {tid: ((b[0] + b[2]) / 2 / w, b[3] / h) for tid, b, _ in people}
@@ -94,9 +98,11 @@ class SceneWatch:
                 if inside: self.zone_hit[zid] = now
             if zt == "loiter":
                 lim = float(z.get("seconds") or self.cfg["loiter_s"])
-                for tid in inside:
-                    if now - self.first_seen[zid][tid] >= lim:
-                        out += self._once("loiter", zid, tid, f"Loitering for over {int(lim)} s: {z.get('name', 'zone')}")
+                here = [(tid, ((b[0] + b[2]) / 2, b[3]), b[3] - b[1], (looks or {}).get(tid)) for tid, b, _ in people if tid in inside]
+                for st, sec in self.stays[zid].step(here, now):
+                    if sec >= lim and not st["told"]:
+                        st["told"] = True
+                        out.append({"rule": "loiter", "title": f"Loitering for over {int(lim)} s: {z.get('name', 'zone')}", "level": LEVEL["loiter"], "zone": zid})
             if zt == "entry":
                 q = self.entries[zid]
                 for tid in inside - self.inside_prev[zid] - far: q.append((now, tid))      # counting pairs needs steady ids

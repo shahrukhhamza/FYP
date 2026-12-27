@@ -634,7 +634,7 @@ function revResults() {
   const t = ACC.summary; if (!t) return `<div class="card">${emptyState('eye', 'No test results', 'The file training/results/summary.json is missing.')}</div>`;
   const of = (a, b) => a == null ? 'Not counted' : `<b>${a} of ${b}</b> <span class="muted">(${Math.round(100 * a / b)}%)</span>`;
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Detection</th><th>Tested on</th><th>Found</th><th>False alarms</th></tr></thead><tbody>${t.rows.map((r) => `<tr><td class="lead"><b>${esc(r.name)}</b>${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ''}</td><td class="small">${esc(r.clips)}</td><td class="tnum">${of(r.found, r.of)}</td><td class="tnum">${of(r.false, r.normal)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="card pad" style="margin-top:var(--gap)"><div class="section-t">Not measured on real video yet</div><ul class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.8">${t.not_measured.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+    <div class="card pad" style="margin-top:var(--gap)"><div class="section-t">Not fully measured on real video yet</div><ul class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.8">${t.not_measured.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
     <p class="small muted" style="margin-top:12px">Tested before going live, on clips the models did not learn from. Last updated ${esc(t.updated)}. These tests are small, so a few clips change the percentages a lot. That is why a person confirms every alert.</p>`;
 }
 function revModel() {

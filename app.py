@@ -18,8 +18,9 @@ from camguard.weapon import WeaponPlugin
 from camguard.auth import Auth, ROLES, SESSION_HOURS, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
+from camguard.stay import look
 from camguard.posture import hands_up
-from camguard.litter import LitterWatch
+from camguard.litter import LitterWatch, left_objects
 from camguard.fall import FallWatch
 from camguard import upkeep
 from camguard.telegram import API as TG_API, GuardBot
@@ -269,6 +270,9 @@ threading.Thread(target=_shift_writer, daemon=True).start()
 def sha(b): return hashlib.sha256(b).hexdigest()
 
 
+WHOLE = [[(0, 0), (1, 0), (1, 1), (0, 1)]]
+
+
 class Cam:
     def __init__(self, name, source, cid=None, cfg=None):
         cfg = cfg or {}
@@ -277,7 +281,7 @@ class Cam:
         self.zones = cfg.get("zones", []); self.lines = cfg.get("lines", []); self.key_areas = cfg.get("key_areas", [])
         self.is_file = isinstance(source, str) and os.path.isfile(source)
         self.mon = CameraMonitor(self.id); self.auth = AuthenticityMonitor(self.id); self.apply_key_areas()
-        self.desk = DeskWatch(self.id, profile_cfg("staff")); self.scene = SceneWatch(self.id, profile_cfg("scene")); self.litter = LitterWatch(); self.falls = FallWatch()
+        self.desk = DeskWatch(self.id, profile_cfg("staff")); self.scene = SceneWatch(self.id, profile_cfg("scene")); self.litter = LitterWatch(); self.left = left_objects(); self.bag_told = -1e9; self.falls = FallWatch()
         self.jpg = None; self.raw = None; self.status = {"state": "connecting", "text": "Connecting", "metrics": {}}
         self.checks = {"tamper": "ok", "frozen": "ok", "loop": "ok", "time": "ok", "key_areas": "ok"}
         self.last_ok = None; self.offline_open = False; self.n = 0; self.stop = False
@@ -443,10 +447,16 @@ class Cam:
                     seen = list(zip(r.boxes.id.int().cpu().tolist(), r.boxes.xyxy.cpu().numpy().tolist(), r.boxes.cls.int().cpu().tolist()))
                 bags = [s for s in seen if s[2] != 0]; self.far = [s[:2] for s in seen if s[2] == 0]
             everyone = far_people(self.people, self.far, self.names); self.crowd = len(everyone)
-            found = self.scene.step(everyone, bags if (self.det and self.n % 4 == 0) else None, fr.shape[1], fr.shape[0], self.zones, self.lines, now, fight_rule=not self.fight.on)
+            found = self.scene.step(everyone, bags if (self.det and self.n % 4 == 0) else None, fr.shape[1], fr.shape[0], self.zones, self.lines, now, fight_rule=not self.fight.on,
+                                    looks={i: look(fr, b) for i, b, _ in everyone} if any(z.get("type") == "loiter" for z in self.zones) else None)
             for box in self.falls.step(self.people, now):
                 found.append({"rule": "fall", "title": "Person fell and is not getting up", "level": "likely"}); self.scene.marks.append(box)
             if self.det and self.n % 4 == 0:
+                wait = self.scene.cfg["unattended_s"]
+                if any(f["rule"] == "unattended" for f in found): self.bag_told = now
+                for box in self.left.step(fr, [p[1] for p in everyone], WHOLE, now, wait):
+                    if now - self.bag_told > 30:                                      # the bag rule may have told about the same one
+                        found.append({"rule": "unattended", "title": f"Object left alone for over {int(wait)} s", "level": "possible"}); self.scene.marks.append(box); self.bag_told = now
                 clean = [z for z in self.zones if z.get("type") == "litter"]
                 for box in self.litter.step(fr, [p[1] for p in everyone], [z["pts"] for z in clean], now):
                     x, y = (box[0] + box[2]) / 2 / fr.shape[1], box[3] / fr.shape[0]; name = next((z.get("name") for z in clean if vision.in_poly((x, y), z["pts"])), "")

@@ -47,6 +47,15 @@
    "note": "9 false alarms in 4 hours of ordinary CCTV with the whole picture as the zone. Mark only the floor to avoid most of them. Real littering clips must confirm this."
   },
   {
+   "name": "Left bag or object",
+   "clips": "Pictures of bags and suitcases placed on real CCTV where people walked",
+   "found": 34,
+   "of": 68,
+   "false": null,
+   "normal": null,
+   "note": "The older check found 2 of 62. 2 false alarms in 4 hours of ordinary CCTV, and one bicycle that was really left. Real clips of left bags must confirm this."
+  },
+  {
    "name": "Camera covered or blocked",
    "clips": "Our own shop clips of cloth, paper, tape and hand",
    "found": 6,
@@ -66,7 +75,8 @@
   }
  ],
  "not_measured": [
-  "Restricted area, after hours, loitering, climbing, tailgating and unattended bag: fixed rules on top of person detection, checked on made-up clips only.",
+  "Loitering: 9 of 10 alerts were right on public CCTV without a crowd, about 6 in 10 in packed halls. How many people it misses was not counted.",
+  "Restricted area, after hours, climbing and tailgating: fixed rules on top of person detection, checked on made-up clips only.",
   "The rest of Staff Watch (away from desk, on the phone, head down, not facing the screens): checked on made-up clips only. It needs video from a real control room."
  ]
 }

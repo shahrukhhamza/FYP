@@ -52,3 +52,17 @@ def test_lights_switched_on_is_not_littering():
 def test_littering_gets_its_own_advice():
     from camguard import response
     r = response.new({"kind": "suspicious", "rule": "litter", "t": 0}); assert "pick it up" in r["brief"] and r["sla"] == response.SLA["suspicious"]
+
+
+def test_a_left_bag_is_reported_after_a_minute():
+    from camguard.litter import left_objects
+    floor = cv2.add(np.full((360, 640, 3), 120, np.uint8), np.random.default_rng(1).integers(0, 12, (360, 640, 3), np.uint8)); got = {}
+    for name, comes_back in (("left", False), ("fetched", True)):
+        w = left_objects(); got[name] = []
+        for n in range(150):
+            t = n * .8; im = floor.copy(); people = []; gone = comes_back and t > 60
+            if t >= 24 and not gone: cv2.rectangle(im, (310, 262), (345, 302), (40, 40, 45), -1); cv2.rectangle(im, (310, 278), (345, 282), (118, 124, 122), -1)      # a stripe with the colour of the floor
+            x = 300 if 20 <= t < 26 or comes_back and 56 < t < 64 else None
+            if x: im[140:300, 275:325] = (60, 40, 90); people = [(275, 140, 325, 300)]
+            got[name] += [(t, b) for b in w.step(im, people, ALL, t, wait=60)]
+    assert len(got["left"]) == 1 and 84 <= got["left"][0][0] < 92 and not got["fetched"]
