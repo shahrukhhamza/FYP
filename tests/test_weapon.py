@@ -24,3 +24,19 @@ def test_a_box_over_most_of_the_picture_is_not_a_weapon(tmp_path):
     boxes = Boxes(torch.tensor([[2., 2., 950., 480., .9, 0.], [100., 100., 130., 120., .8, 0.]]), (540, 960))
     w.model = N(predict=lambda *a, **k: [N(boxes=boxes, names={0: "gun"})])
     assert [d["box"] for d in w.detect(None)] == [[100, 100, 130, 120]]
+
+
+def test_sharp_clips_are_looked_at_larger():
+    import numpy as np
+    from camguard.weapon import SHARP, SIZE, SLOW
+    asked = []
+
+    class Box:
+        cls = 0; conf = .8; xywhn = np.array([[.5, .5, .1, .1]]); xyxy = np.array([[200, 400, 240, 440]])
+
+    class Model:
+        def predict(self, f, imgsz, **k): asked.append((f.shape[0], imgsz)); return [type("R", (), {"boxes": [Box()], "names": {0: "gun"}})()]
+    w = WeaponPlugin("/nowhere"); w.model, w.kind = Model(), "custom"; small, big, mid = (np.zeros((h, h // 2, 3), np.uint8) for h in (960, 1920, 1000))
+    assert w.detect(small, big)[0]["box"] == [100, 200, 120, 220] and w.detect(small, mid)[0]["box"] == [200, 400, 240, 440] and w.detect(small)
+    assert asked == [(1920, SHARP), (960, SIZE), (960, SIZE)]
+    assert w.quick(); w.took.extend([9, SLOW * 2, SLOW * 2]); assert not w.quick(); w.took.extend([.01, .01]); assert w.quick()

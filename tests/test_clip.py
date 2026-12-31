@@ -35,7 +35,7 @@ def test_long_side_is_limited():
 class Pretend:
     """Stands in for the weapon model: sees a weapon in the pictures where `when` says so."""
     def __init__(self, server, monkeypatch, when):
-        self.n = 0; monkeypatch.setattr(server.weapon, "model", object()); monkeypatch.setattr(server.weapon, "detect", lambda f: self.see(when))
+        self.n = 0; monkeypatch.setattr(server.weapon, "model", object()); monkeypatch.setattr(server.weapon, "detect", lambda f, full=None: self.see(when))
 
     def see(self, when):
         self.n += 1; return [{"label": "gun", "conf": .8, "box": [100, 100, 140, 130]}] if when(self.n) else []

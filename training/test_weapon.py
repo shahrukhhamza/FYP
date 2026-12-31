@@ -8,8 +8,8 @@ import argparse, csv, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cv2
 from ultralytics import YOLO
-from camguard.clip import Clip
-from camguard.weapon import WeaponPlugin
+from camguard.clip import Clip, fit
+from camguard.weapon import SHARP, WeaponPlugin
 
 ap = argparse.ArgumentParser(); ap.add_argument("--clips", required=True); ap.add_argument("--weights"); a = ap.parse_args()
 w = WeaponPlugin(); res = []
@@ -19,13 +19,13 @@ for r in csv.DictReader(open(f"{a.clips}/labels.csv", newline="")):
     while v.grab():
         t = v.get(cv2.CAP_PROP_POS_MSEC) / 1000
         if t - last < .2: continue
-        last = t; f = v.retrieve()[1]; frames.append(cv2.resize(f, (960, int(960 * f.shape[0] / f.shape[1]))) if f.shape[1] > 960 else f)
+        last = t; f = v.retrieve()[1]; frames.append((fit(f), cv2.imencode('.jpg', f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1] if max(f.shape[:2]) >= SHARP else None))      # packed, a sharp clip fills the memory otherwise
     seen = {}; hit = 0
     for start in (0, 1):
         cam = f"{r['clip']}-{start}"; alarm = False
-        for i, f in enumerate(frames):
+        for i, (f, big) in enumerate(frames):
             if not w.due(cam, i + start): continue
-            if i not in seen: seen[i] = w.detect(f)
+            if i not in seen: seen[i] = w.detect(f, None if big is None else cv2.imdecode(big, 1))
             alarm |= w.vote(cam, seen[i], i + start)
         hit += alarm / 2
     res.append((int(r["weapon"]), hit)); print(r["clip"], "weapon" if res[-1][0] else "normal", {0: "-", .5: "ALARM from one start", 1: "ALARM"}[hit], flush=True)

@@ -5,7 +5,7 @@ Order of preference:
   2. weights/yolov8n.pt  stock COCO model: has no gun class, so only knife / baseball bat / scissors
                           are treated as 'weapon-like'. Demo fallback, not a real gun detector.
 """
-import os
+import os, time
 from collections import deque
 from .vision import open_yolo
 
@@ -14,6 +14,8 @@ WEAPON_WORDS = ("gun", "pistol", "handgun", "rifle", "firearm", "weapon", "knife
 COCO_WEAPON_LIKE = {"knife", "baseball bat", "scissors"}
 CONF = 0.45
 SIZE = 640                                # picture size for the model. At 416 it gave several times more false alarms on our own normal clips
+SHARP = 1280                              # recorded clips with this much real detail are looked at larger. Enlarging a small picture only adds false alarms
+SLOW = 0.2                                # seconds. A computer that needs longer for a sharp look goes back to SIZE for clips that play as a camera
 BIGGEST = 0.35                            # part of the picture. Real weapons in our clips fill at most 0.06; a dark, empty night picture was once called one big weapon
 UNSURE = 0.2                              # weaker sightings raise nothing, but a person can be asked about them
 
@@ -31,7 +33,7 @@ class WeaponPlugin:
         self.kind = "none"
         self.name = "no model loaded"
         self.warning = ""
-        self.votes = {}; self.hot = {}
+        self.votes = {}; self.hot = {}; self.took = deque(maxlen=3)
         self.faint = 0.0                                      # best sighting in the last picture, also below CONF
         try:
             import ultralytics                                # noqa: F401
@@ -57,23 +59,30 @@ class WeaponPlugin:
             return any(w in label for w in WEAPON_WORDS)
         return label in COCO_WEAPON_LIKE
 
-    def detect(self, bgr):
-        """Returns list of dicts: label, conf, box (x1,y1,x2,y2 in frame pixels). Weapon-class only."""
+    def quick(self):
+        """Whether this computer keeps up with sharp looks: the middle one of the last three counts, because the first is always slow."""
+        return len(self.took) < 3 or sorted(self.took)[1] <= SLOW
+
+    def detect(self, bgr, full=None):
+        """Returns list of dicts: label, conf, box (x1,y1,x2,y2 in frame pixels). Weapon-class only.
+        full is the same picture before it was made smaller. It is used when it holds enough detail to show a small or far weapon better."""
         if self.model is None:
             return []
+        sharp = full is not None and max(full.shape[:2]) >= SHARP; k = max(bgr.shape[:2]) / max(full.shape[:2]) if sharp else 1; t0 = time.perf_counter()
         try:
-            res = self.model.predict(bgr, imgsz=SIZE, conf=UNSURE if self.kind == "custom" else CONF, verbose=False)[0]
+            res = self.model.predict(full if sharp else bgr, imgsz=SHARP if sharp else SIZE, conf=UNSURE if self.kind == "custom" else CONF, verbose=False)[0]
         except Exception as e:                                # a detector error must never stop the rest of the system
             self.warning = f"detector error ({type(e).__name__}: {e}); weapon detector paused"
             self.model, self.kind = None, "none"
             return []
+        if sharp: self.took.append(time.perf_counter() - t0)
         out = []; self.faint = 0.0
         for b in res.boxes:
             label = res.names[int(b.cls)]; _, _, w, h = b.xywhn[0].tolist()
             if w * h > BIGGEST: continue
             if self._is_weapon(label): self.faint = max(self.faint, float(b.conf))
             if self._is_weapon(label) and float(b.conf) >= CONF:
-                out.append({"label": label, "conf": round(float(b.conf), 2), "box": [int(v) for v in b.xyxy[0].tolist()]})
+                out.append({"label": label, "conf": round(float(b.conf), 2), "box": [int(v * k) for v in b.xyxy[0].tolist()]})
         return out
 
     def due(self, cam, n):

@@ -284,7 +284,7 @@ class Cam:
         self.is_file = isinstance(source, str) and os.path.isfile(source)
         self.mon = CameraMonitor(self.id); self.auth = AuthenticityMonitor(self.id); self.apply_key_areas()
         self.desk = DeskWatch(self.id, profile_cfg("staff")); self.scene = SceneWatch(self.id, profile_cfg("scene")); self.litter = LitterWatch(); self.left = left_objects(); self.bag_told = -1e9; self.falls = FallWatch()
-        self.jpg = None; self.raw = None; self.status = {"state": "connecting", "text": "Connecting", "metrics": {}}
+        self.jpg = None; self.raw = None; self.full = None; self.status = {"state": "connecting", "text": "Connecting", "metrics": {}}
         self.checks = {"tamper": "ok", "frozen": "ok", "loop": "ok", "time": "ok", "key_areas": "ok"}
         self.last_ok = None; self.offline_open = False; self.n = 0; self.stop = False
         self.weapon_seen = 0; self.hu_seen = 0; self.hu = deque(maxlen=10); self.weapon_found = []
@@ -343,7 +343,7 @@ class Cam:
                         self.raise_incident(inc, None)
                     cap.release(); time.sleep(2); cap = self.open()
                 time.sleep(0.2); continue
-            fr = fit(fr)
+            self.full = fr if self.is_file else None; fr = fit(fr)
             self.last_ok = now
             if self.offline_open: self.offline_open = False; camera_back(self)
             if not self.is_file: self.time_check(cap, now)
@@ -426,7 +426,7 @@ class Cam:
 
     def analyse_scene(self, fr, now, state, text, marks):
         if weapon.model is not None and weapon.due(self.id, self.n):
-            found = weapon.detect(fr); self.weapon_found = found
+            found = weapon.detect(fr, self.full if weapon.quick() else None); self.weapon_found = found
             seen3 = weapon.vote(self.id, found, self.n); self.faint.append(0.0 if seen3 else weapon.faint)
             if sum(f > 0 for f in self.faint) >= 2 and now - self.weapon_seen > 20 and not seen3: self.ask("weapon", max(self.faint), now)
             if seen3:
@@ -688,7 +688,7 @@ def check_video(path):
                 lvl = mon.level(k, a["votes"])
                 if lvl in ("likely", "confirmed"): first.setdefault(k, round(t, 1)); worst[k] = lvl
         if W0 and t < CHECK_S and weapon.due(key, n):
-            im = fit(fr); found = weapon.detect(im); hit = weapon.vote(key, found, n)
+            im = fit(fr); found = weapon.detect(im, fr); hit = weapon.vote(key, found, n)
             if found: (sure if hit else brief).append(t)
             top = max(found, key=lambda d: d["conf"], default=None)
             if top and (hit, top["conf"]) > (best[0] >= 1, best[0] % 1):         # the clearest picture, one from a real alert first
