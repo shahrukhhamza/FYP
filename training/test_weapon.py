@@ -8,13 +8,14 @@ import argparse, csv, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cv2
 from ultralytics import YOLO
+from camguard.clip import Clip
 from camguard.weapon import WeaponPlugin
 
 ap = argparse.ArgumentParser(); ap.add_argument("--clips", required=True); ap.add_argument("--weights"); a = ap.parse_args()
 w = WeaponPlugin(); res = []
 if a.weights: w.model, w.kind = YOLO(a.weights), "custom"
 for r in csv.DictReader(open(f"{a.clips}/labels.csv", newline="")):
-    v = cv2.VideoCapture(f"{a.clips}/{r['clip']}"); frames = []; last = -1
+    v = Clip(f"{a.clips}/{r['clip']}"); frames = []; last = -1
     while v.grab():
         t = v.get(cv2.CAP_PROP_POS_MSEC) / 1000
         if t - last < .2: continue

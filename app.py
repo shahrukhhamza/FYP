@@ -5,6 +5,7 @@ A camera source can be: 0 (webcam), an rtsp:// or http:// stream URL, or a video
 import asyncio, base64, hashlib, itertools, json, os, re, shutil, threading, time, uuid
 from collections import deque
 import cv2, httpx, numpy as np
+from fastapi.concurrency import run_in_threadpool
 from fastapi import FastAPI, File, UploadFile, Form, Depends, Request, Response, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +20,7 @@ from camguard.auth import Auth, ROLES, SESSION_HOURS, password_problems
 from camguard.staffwatch import DeskWatch, ShiftLog, LABEL as DESK_LABEL
 from camguard.activity import SceneWatch, far_people
 from camguard.stay import look
+from camguard.clip import Clip, fit
 from camguard.posture import hands_up
 from camguard.litter import LitterWatch, left_objects
 from camguard.fall import FallWatch
@@ -306,15 +308,15 @@ class Cam:
 
     def open(self):
         src = int(self.source) if str(self.source).isdigit() else self.source
+        if self.is_file: return Clip(src)
         cap = cv2.VideoCapture(src)
-        if self.is_file: return cap
         try: cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         except Exception: pass
         return Grabber(cap, self.fight.see if self.fight.on and self.role != "desk" else None)
 
     def run(self):
         cap = self.open(); fps = (cap.get(cv2.CAP_PROP_FPS) or 12) if self.is_file else 12
-        if not fps or fps > 60: fps = 12
+        if not fps or fps > 250: fps = 12
         nxt = 0.0; due = time.time(); seen = 0.0
         while not self.stop:
             if self.is_file:                           # a recording plays at true speed: wait when early, skip frames when late
@@ -332,7 +334,7 @@ class Cam:
             self.health(now)
             if not ok:
                 if self.is_file:                       # loop an uploaded clip
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0); self.mon.reset(); self.auth.reset(); self.apply_key_areas(); continue
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0); self.mon.again(); self.auth.reset(); self.fight.cut(); continue      # the normal view is already known
                 if self.last_ok is None or now - self.last_ok > 3:
                     self.status = {"state": "offline", "text": "Offline: no video", "metrics": {}}
                     if not self.offline_open:
@@ -341,7 +343,7 @@ class Cam:
                         self.raise_incident(inc, None)
                     cap.release(); time.sleep(2); cap = self.open()
                 time.sleep(0.2); continue
-            if fr.shape[1] > 960: fr = cv2.resize(fr, (960, int(960 * fr.shape[0] / fr.shape[1])))
+            fr = fit(fr)
             self.last_ok = now
             if self.offline_open: self.offline_open = False; camera_back(self)
             if not self.is_file: self.time_check(cap, now)
@@ -394,7 +396,9 @@ class Cam:
         self.checks.update({"tamper": "ok", "frozen": "bad" if au["frozen"] else "ok", "loop": "bad" if au["loop"] else "ok",
                             "key_areas": "bad" if a.get("blocked_areas") else "ok"})
         marks = []
-        if a["warming"]: state, text = "connecting", "Learning the normal view"
+        if a["warming"]:                                                    # people and weapons need no normal view, so nobody walks through unseen
+            if self.role != "desk": state, text = self.analyse_scene(fr, now, state, text, marks)
+            if state == "ok": state, text = "connecting", "Learning the normal view"
         else:
             for t in ("blackout", "cover", "blur", "move", "glare"):
                 lvl = self.mon.level(t, a["votes"])
@@ -478,7 +482,7 @@ class Cam:
         marks += self.scene.marks
         if now < self.alert_until and state == "ok": state, text = "warn", "Suspicious activity"
         if now - self.hu_seen < 3 and state == "ok": state, text = "warn", "Possible hands up"
-        if now - self.weapon_seen < 3 and state == "ok": state, text = "warn", "Possible weapon"
+        if now - self.weapon_seen < 3: state, text = ("warn", "Possible weapon") if state != "tamper" else (state, f"Possible weapon. {text}")      # never hidden by another status
         return state, text
 
     def ask(self, det, score, now):
@@ -662,24 +666,51 @@ async def check(file: UploadFile = File(...), u=Depends(need("check"))):
         wtxt = (f"Weapon-like object found ({len(found)}, best confidence {max(d['conf'] for d in found)}). This is only a possible signal; a person must check." if found
                 else "No weapon found.")
         return {"kind": "image", "verdict": v, "metrics": m, "weapon": wtxt, "image": b64, "note": "One picture has no normal view to compare with, so the limits are tuned to a 640x480 camera."}
-    cap = cv2.VideoCapture(path); fps = cap.get(cv2.CAP_PROP_FPS) or 12
-    if not fps or fps > 60: fps = 12
-    mon = CameraMonitor("check"); step = max(1, int(round(fps / ANALYSE_FPS))); i = n = 0; first = {}; worst = {}
+    return await run_in_threadpool(check_video, path)                          # the cameras and pages go on meanwhile
+
+
+CHECK_S = 180                                       # a longer clip is checked for weapons up to here
+
+
+def check_video(path):
+    """Tampering and weapons in a clip, watched as a camera is: the same pictures, and a weapon counts after the same number of looks."""
+    cap = Clip(path); fps = cap.get(cv2.CAP_PROP_FPS) or 12
+    if not fps or fps > 250: fps = 12
+    mon = CameraMonitor("check"); key = f"check{uuid.uuid4().hex[:6]}"; i = n = 0; due = 0.0; first = {}; worst = {}; sure = []; brief = []; best = (0, None); W0 = weapon.model is not None
     while True:
         ok, fr = cap.read()
         if not ok: break
-        if i % step == 0:
-            a = mon.analyse(fr); n += 1
-            if not a["warming"]:
-                for t in ("blackout", "cover", "blur", "move", "glare"):
-                    lvl = mon.level(t, a["votes"])
-                    if lvl in ("likely", "confirmed"):
-                        first.setdefault(t, round(i / fps, 1)); worst[t] = lvl
-        i += 1
+        t = i / fps; i += 1
+        if t + 1e-6 < due: continue
+        due += 1 / ANALYSE_FPS; a = mon.analyse(fr); n += 1
+        if not a["warming"]:
+            for k in ("blackout", "cover", "blur", "move", "glare"):
+                lvl = mon.level(k, a["votes"])
+                if lvl in ("likely", "confirmed"): first.setdefault(k, round(t, 1)); worst[k] = lvl
+        if W0 and t < CHECK_S and weapon.due(key, n):
+            im = fit(fr); found = weapon.detect(im); hit = weapon.vote(key, found, n)
+            if found: (sure if hit else brief).append(t)
+            top = max(found, key=lambda d: d["conf"], default=None)
+            if top and (hit, top["conf"]) > (best[0] >= 1, best[0] % 1):         # the clearest picture, one from a real alert first
+                x0, y0, x1, y1 = top["box"]; vis = im.copy(); cv2.rectangle(vis, (x0, y0), (x1, y1), (0, 0, 255), 3); best = (hit + min(top["conf"], .99), vis)
+    cap.release(); weapon.votes.pop(key, None); weapon.hot.pop(key, None)
     if n == 0: return JSONResponse({"error": "This file is neither a picture nor a video I can read."}, 400)
-    return {"kind": "video", "seconds": round(i / fps, 1), "verdict": "normal" if not first else "tamper found",
+
+    def moments(ts):
+        out = []
+        for t in ts:
+            if not out or t - out[-1][1] > 3: out.append([t, t])
+            out[-1][1] = t
+        return ", ".join(f"{a:.1f} s" for a, _ in out[:6]) + (" and later" if len(out) > 6 else "")
+    if not W0: wtxt = "The weapon model is not loaded."
+    elif sure: wtxt = f"Weapon-like object found at {moments(sure)}. This is only a possible signal; a person must check."
+    elif brief: wtxt = f"Something like a weapon was seen at {moments(brief)}, but too briefly for an alert. Please look at that moment yourself."
+    else: wtxt = "No weapon found. A small, far or partly hidden weapon can be missed."
+    if W0 and i / fps > CHECK_S: wtxt += f" Only the first {CHECK_S // 60} minutes were checked for weapons."
+    return {"kind": "video", "seconds": round(i / fps, 1), "verdict": "normal" if not first else "tamper found", "weapon": wtxt, "weapon_found": bool(sure),
+            **({"image": "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", best[1])[1].tobytes()).decode()} if best[1] is not None else {}),
             "events": [{"type": t, "first_at_s": s, "level": worst[t]} for t, s in first.items()],
-            "note": "The first 5 seconds are used to learn the normal view, so tampering from second 0 is not seen as a change."}
+            "note": "The first 5 seconds are used to learn the normal view, so tampering from second 0 is not seen as a change. In a clip filmed by hand, \"move\" only means that the phone moved."}
 
 
 # ---------- cameras ----------
@@ -720,7 +751,7 @@ async def upload(file: UploadFile = File(...), name: str = Form(""), role: str =
     p = f"{UP}/{uuid.uuid4().hex[:6]}_{os.path.basename(file.filename or 'clip.mp4')}"
     with open(p, "wb") as f:
         while part := await file.read(1 << 20): f.write(part)
-    cap = cv2.VideoCapture(p); ok = cap.read()[0]; cap.release()
+    cap = Clip(p); ok = cap.read()[0]; cap.release()
     if not ok: os.remove(p); return JSONResponse({"error": "That file is not a video CamGuard can play. Use an MP4 clip."}, 400)
     c = Cam(name.strip() or os.path.basename(file.filename or "clip"), p, cfg={"role": role if role in ("scene", "desk") else "scene", "operator": operator.strip()})
     cams[c.id] = c; save_cams(); event(c.name, "Recorded clip added as a camera"); return {"ok": True, "id": c.id}

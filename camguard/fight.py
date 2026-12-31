@@ -126,6 +126,10 @@ class FightWatch:
             self.buf.append((t, small))
             while t - self.buf[0][0] > self.m.seconds: self.buf.popleft()
 
+    def cut(self):
+        """The video jumped, for example a clip that starts over: a window across the jump would look like sudden movement."""
+        with self.lock: self.buf.clear(); self.votes.clear()
+
     def window(self):
         """The last two seconds, or None when they are not complete."""
         with self.lock: b = list(self.buf)

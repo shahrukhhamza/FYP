@@ -41,6 +41,11 @@ class CameraMonitor:
         self.area_votes = {}
         self.ref_std = {}
 
+    def again(self):
+        """The same clip starts over: the normal view stays, only the last few pictures are forgotten."""
+        for q in self.votes.values(): q.clear()
+        self.area_votes = {}
+
     def analyse(self, bgr):
         g = cv2.cvtColor(cv2.resize(bgr, (W, H)), cv2.COLOR_BGR2GRAY)
         mean, std = float(g.mean()), float(g.std())

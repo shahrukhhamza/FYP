@@ -10,6 +10,7 @@ Load test: how long one analysis takes, so how many cameras one computer can wat
 import random, time
 import cv2
 import numpy as np
+from .clip import Clip
 from .detector import CameraMonitor, TYPES
 from .authenticity import AuthenticityMonitor
 
@@ -44,7 +45,7 @@ def baseline(f):
 
 
 def load(path, stride=2, limit=900):
-    cap = cv2.VideoCapture(path); out = []; i = 0
+    cap = Clip(path); out = []; i = 0
     while len(out) < limit:
         ok, f = cap.read()
         if not ok: break

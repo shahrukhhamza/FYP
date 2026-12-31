@@ -99,6 +99,8 @@ Full-width layout: a slim left rail on desktop, a bottom bar on phones, light an
 | Response (`#response`) | Response times, real vs normal, false-alarm reasons and each guard's record for today, 7 or 30 days. |
 | Owner page (`/owner`) | Phone page for the owner or warden: site status, recent alerts, and a call-the-duty-phone button. |
 
+**Recorded clips.** An upright phone video is turned the right way up before anything looks at it (`camguard/clip.py`). People and weapons are looked for from the first second, only tampering waits for the 5 seconds in which the normal view is learned, and a clip that starts over keeps that view. Check a file watches a video the way a camera does: it lists the seconds at which a weapon was seen, shows the clearest picture, and says so when something was seen too briefly for an alert. Weapons are checked in the first 3 minutes of a file.
+
 ## What the system detects
 - Camera tampering and fake video (from before): blackout, covered or sprayed lens, blur, moved camera, glare, frozen picture, looped video, clock drift over 10 s, and camera offline.
 - Threats (from before): weapon (YOLOv8 `weights/weapon.pt`) plus hands raised (pose). Two signals together raise the level. Hands raised means both forearms point up, the hands are apart and at about shoulder height or higher (`camguard/posture.py`), so drinking or holding a phone with both hands does not count. It found 5 of 6 of our own clips with 1 false signal in 31 others (the rule was chosen on these clips), and on 39 ordinary CCTV recordings (3.2 hours) false signals fell from 26 to 14.

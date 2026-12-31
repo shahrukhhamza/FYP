@@ -88,15 +88,15 @@ PAGES.check = function () {
   if (CHECK === 'busy') h += '<div class="skeleton" style="height:240px"></div>';
   else if (CHECK && CHECK.error) h += `<div class="banner bad">${esc(CHECK.error)}</div>`;
   else if (CHECK) {
-    const r = CHECK, normal = /^normal/.test(r.verdict || '');
-    h += `<div class="card pad"><div class="row-flex" style="margin-bottom:14px"><span class="chip ${normal ? 'ok' : 'warn'}"><span class="d"></span>${esc(cap(r.verdict))}</span><span class="muted small">${esc(r.name || '')}</span></div>
+    const r = CHECK, normal = /^normal/.test(r.verdict || '') && !r.weapon_found;
+    h += `<div class="card pad"><div class="row-flex" style="margin-bottom:14px"><span class="chip ${normal ? 'ok' : 'warn'}"><span class="d"></span>${esc(r.weapon_found ? 'Possible weapon' : cap(r.verdict))}</span><span class="muted small">${esc(r.name || '')}</span></div>
       ${r.image ? `<img src="${r.image}" alt="Checked picture" style="width:100%;border-radius:10px;margin-bottom:14px">` : ''}
       ${r.metrics ? `<div class="kv" style="margin-bottom:14px">${Object.entries(r.metrics).map(([k, v]) => `<div><span>${esc(cap(k))}</span><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
       ${r.weapon ? `<p style="margin-bottom:10px"><b>Weapon check:</b> ${esc(r.weapon)}</p>` : ''}
       ${r.events ? `<div class="list" style="border:1px solid var(--line);border-radius:10px;margin-bottom:12px">${r.events.length ? r.events.map((e) => `<div class="item"><span class="grow t">${esc(cap(e.type))}</span><span class="s">from ${e.first_at_s} s · ${esc(e.level)}</span></div>`).join('') : '<div class="item">No tampering found in this clip.</div>'}</div>` : ''}
       <p class="muted small">${esc(r.note || '')}</p></div>`;
   }
-  return h + `</div><div class="side"><div class="card pad"><div class="section-t">What it checks</div><ul class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.9"><li>Blackout, cover, blur, glare</li><li>Weapon-like objects (possible signal only)</li><li>For clips: when tampering starts</li></ul></div></div></div>`;
+  return h + `</div><div class="side"><div class="card pad"><div class="section-t">What it checks</div><ul class="small" style="margin:0;padding-left:18px;color:var(--ink2);line-height:1.9"><li>Blackout, cover, blur, glare</li><li>Weapon-like objects (possible signal only)</li><li>For clips: when tampering starts, and at which second a weapon is seen</li></ul></div></div></div>`;
 };
 async function runCheck(file) { if (!file) return; CHECK = 'busy'; rerender(); const r = await api('/api/check', { method: 'POST', body: fd({ file }) }); r.name = file.name; CHECK = r; rerender(); }
 
